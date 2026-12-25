@@ -1,13 +1,9 @@
 const transportEnvelopeKey = '__remoteTargetEnvelope'
-const transportEnvelopeVersion = 1
 
 type TransportEnvelope = {
-  [transportEnvelopeKey]: {
-    data?: unknown
-    name?: string
-    type: string
-    version: number
-  }
+  data?: unknown
+  name?: string
+  type: string
 }
 
 const getEnvelope = (value: unknown) => {
@@ -15,26 +11,25 @@ const getEnvelope = (value: unknown) => {
     return
   }
   const envelope = (value as Record<string, unknown>)[transportEnvelopeKey]
-  if (!envelope || typeof envelope !== 'object' || !('version' in envelope) || envelope.version !== transportEnvelopeVersion || !('type' in envelope) || typeof envelope.type !== 'string') {
+  if (!envelope || typeof envelope !== 'object' || !('type' in envelope) || typeof envelope.type !== 'string') {
     throw new TypeError('Malformed remote-target transport envelope.')
   }
-  return envelope as TransportEnvelope[typeof transportEnvelopeKey]
+  return envelope as TransportEnvelope
 }
 
 // Keep this as a function declaration. RemoteTarget stringifies it into wrapper scripts and may rebind it under another name, so recursive calls must stay self-contained.
 export function serializeTransportValue(value: unknown, seen = new WeakSet<object>): unknown {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+    return value
+  }
   const envelopeKey = '__remoteTargetEnvelope'
   const wrap = (type: string, data?: unknown, name?: string) => ({
     [envelopeKey]: {
       ...data === undefined ? {} : {data},
       ...name === undefined ? {} : {name},
       type,
-      version: 1,
     },
   })
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return value
-  }
   if (value === undefined) {
     return wrap('undefined')
   }
@@ -51,7 +46,7 @@ export function serializeTransportValue(value: unknown, seen = new WeakSet<objec
     return value
   }
   if (typeof value === 'bigint') {
-    return wrap('bigint', value.toString())
+    return wrap('bigint', String(value))
   }
   if (typeof value === 'function') {
     return wrap('function', value.name || 'anonymous')
@@ -91,14 +86,20 @@ export function serializeTransportValue(value: unknown, seen = new WeakSet<objec
     if (value instanceof URL) {
       return wrap('url', value.toString())
     }
+    const temporalNames = ['Duration', 'Instant', 'PlainDate', 'PlainDateTime', 'PlainMonthDay', 'PlainTime', 'PlainYearMonth', 'ZonedDateTime'] as const
+    for (const name of temporalNames) {
+      if (value instanceof Temporal[name]) {
+        return wrap('temporal', String(value), name)
+      }
+    }
     if (Buffer.isBuffer(value)) {
-      return wrap('buffer', value.toString('base64'))
+      return wrap('buffer', value.toBase64())
     }
     if (value instanceof ArrayBuffer) {
-      return wrap('arrayBuffer', Buffer.from(value).toString('base64'))
+      return wrap('arrayBuffer', new Uint8Array(value).toBase64())
     }
     if (value instanceof DataView) {
-      return wrap('dataView', Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64'))
+      return wrap('dataView', new Uint8Array(value.buffer, value.byteOffset, value.byteLength).toBase64())
     }
     if (ArrayBuffer.isView(value)) {
       const supportedNames = new Set(['BigInt64Array', 'BigUint64Array', 'Float16Array', 'Float32Array', 'Float64Array', 'Int16Array', 'Int32Array', 'Int8Array', 'Uint16Array', 'Uint32Array', 'Uint8Array', 'Uint8ClampedArray'])
@@ -106,7 +107,7 @@ export function serializeTransportValue(value: unknown, seen = new WeakSet<objec
       if (!supportedNames.has(name)) {
         throw new TypeError(`Unsupported typed array: ${name}.`)
       }
-      return wrap('typedArray', Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64'), name)
+      return wrap('typedArray', new Uint8Array(value.buffer, value.byteOffset, value.byteLength).toBase64(), name)
     }
     if (Array.isArray(value)) {
       return wrap('array', Array.from({length: value.length}, (_, index) => {
@@ -123,9 +124,9 @@ const decodeArrayBuffer = (value: unknown) => {
   if (typeof value !== 'string') {
     throw new TypeError('Expected base64 transport data.')
   }
-  const buffer = Buffer.from(value, 'base64')
-  return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+  return Uint8Array.fromBase64(value).buffer
 }
+const isTemporalName = (name: string | undefined): name is Exclude<keyof typeof Temporal, 'Now'> => name !== undefined && name !== 'Now' && Object.hasOwn(Temporal, name)
 
 export function deserializeTransportValue(value: unknown): unknown {
   if (value === null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
@@ -143,10 +144,7 @@ export function deserializeTransportValue(value: unknown): unknown {
     return -0
   }
   if (type === 'buffer') {
-    if (typeof data !== 'string') {
-      throw new TypeError('Malformed Buffer transport payload.')
-    }
-    return Buffer.from(data, 'base64')
+    return Buffer.from(decodeArrayBuffer(data))
   }
   if (type === 'nan') {
     return Number.NaN
@@ -170,7 +168,15 @@ export function deserializeTransportValue(value: unknown): unknown {
     if (data !== null && typeof data !== 'string') {
       throw new TypeError('Malformed date transport payload.')
     }
+    // Date itself is the transported type here.
+    // eslint-disable-next-line unicorn/prefer-temporal
     return new Date(data === null ? Number.NaN : data)
+  }
+  if (type === 'temporal') {
+    if (typeof data !== 'string' || !isTemporalName(name)) {
+      throw new TypeError('Malformed Temporal transport payload.')
+    }
+    return Temporal[name].from(data)
   }
   if (type === 'url') {
     return new URL(String(data))
@@ -239,10 +245,10 @@ export function deserializeTransportValue(value: unknown): unknown {
     return error
   }
   if (type === 'typedArray') {
-    type TypedArrayConstructor = new (buffer: ArrayBufferLike) => ArrayBufferView
-    const constructors: Record<string, TypedArrayConstructor> = {
+    const constructors: Record<string, new (buffer: ArrayBuffer) => ArrayBufferView> = {
       BigInt64Array,
       BigUint64Array,
+      Float16Array,
       Float32Array,
       Float64Array,
       Int16Array,
@@ -253,19 +259,10 @@ export function deserializeTransportValue(value: unknown): unknown {
       Uint8Array,
       Uint8ClampedArray,
     }
-    let Constructor: TypedArrayConstructor | undefined
-    if (name === 'Float16Array') {
-      Constructor = (globalThis as {Float16Array?: TypedArrayConstructor}).Float16Array
-      if (!Constructor) {
-        throw new TypeError('Float16Array is not supported by the caller runtime.')
-      }
-    } else if (name && Object.hasOwn(constructors, name)) {
-      Constructor = constructors[name]
-    }
-    if (!Constructor) {
+    if (!name || !Object.hasOwn(constructors, name)) {
       throw new TypeError(`Unsupported typed array transport payload: ${String(name)}.`)
     }
-    return new Constructor(decodeArrayBuffer(data))
+    return new constructors[name](decodeArrayBuffer(data))
   }
   throw new TypeError(`Unknown remote-target transport type: ${type}.`)
 }
