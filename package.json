@@ -1,6 +1,6 @@
 {
   "name": "remote-target",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "type": "module",
   "description": "Run JavaScript, TypeScript and commands locally, over SSH or inside Docker containers",
   "funding": "https://github.com/sponsors/Jaid",
