@@ -4,7 +4,7 @@ Run small JavaScript or TypeScript snippets and regular commands locally, over S
 
 It is designed for modern runtimes and modern hosts:
 
-- caller runtime: Bun 1.3.14 or newer, or Node 24.11 or newer
+- caller runtime: Bun 1.5 or newer, or Node 26 or newer
 - remote runtimes: latest Bun, Node or Deno
 - remote operating systems: Windows 11 and modern Linux distributions
 
@@ -13,12 +13,12 @@ It is designed for modern runtimes and modern hosts:
 - accepts either a raw function or a script string
 - normalizes TypeScript and TSX/JSX with Babel before execution
 - supports `export default`, named exports and top-level `return`
-- preserves structured values like `Map`s and `Set`s across exports and return values
+- preserves structured values like `Map`, `Set`, `Buffer` and all `Temporal` types across exports and return values
 - injects globals through `serialize-javascript`, including self-contained functions and values like `Map`, `Set`, `Date`, `URL`, `RegExp` and `BigInt`
 - discovers the remote OS, login shell and available runtimes, with optional caller assumptions to skip known work
 - executes plain argv-style commands without shell quoting surprises
 - includes a `local` pseudo-target for tests and local tooling
-- targets Docker containers by ID or name through the caller's Docker CLI configuration
+- targets Docker containers by ID or name through the caller’s Docker CLI configuration
 - accepts caller-supplied transports and supports subclassing the built-in local, SSH and container transports
 - exposes stdout/stderr chunks through transport events and per-invocation callbacks
 
@@ -38,8 +38,8 @@ import RemoteTarget from 'remote-target'
 const remoteTarget = new RemoteTarget('vps')
 
 const result = await remoteTarget.run(async () => {
-	const fs = await import('node:fs/promises')
-	return await fs.readdir('/')
+  const fs = await import('node:fs/promises')
+  return await fs.readdir('/')
 })
 ```
 
@@ -49,14 +49,14 @@ const result = await remoteTarget.run(async () => {
 import RemoteTarget from 'remote-target'
 
 const remoteTarget = new RemoteTarget({
-	host: 'nas',
-	runtimeCandidates: ['bun', 'node'],
+  host: 'nas',
+  runtimeCandidates: ['bun', 'node'],
 })
 
 const result = await remoteTarget.run(`
-	import os from 'node:os'
-	export const platform = os.platform()
-	export const arch = os.arch()
+  import os from 'node:os'
+  export const platform = os.platform()
+  export const arch = os.arch()
 `)
 ```
 
@@ -74,9 +74,9 @@ Commands accept shared invocation controls:
 
 ```ts
 const result = await remoteTarget.exec(['fastfetch', '--json'], {
-	maxOutputBytes: 1_000_000,
-	stdin: 'optional input',
-	timeoutMs: 30_000,
+  maxOutputBytes: 1_000_000,
+  stdin: 'optional input',
+  timeoutMs: 30_000,
 })
 ```
 
@@ -121,9 +121,9 @@ Assumptions are authoritative and are merged over discovered values. The three i
 import RemoteTarget from 'remote-target'
 
 const remoteTarget = new RemoteTarget('cloud', {
-	globals: {
-		password: 'correct horse battery staple',
-	},
+  globals: {
+    password: 'correct horse battery staple',
+  },
 })
 ```
 
@@ -133,10 +133,12 @@ const remoteTarget = new RemoteTarget('cloud', {
 import RemoteTarget from 'remote-target'
 
 const result = await RemoteTarget.run('local', () => ({
-	runtime: typeof Bun,
-	user: process.env.USERNAME,
+  runtime: typeof Bun,
+  user: process.env.USERNAME,
 }))
 ```
+
+On Windows, commands of the `local` target start without visible windows, including those of GUI programs.
 
 ## Container transports
 
@@ -170,13 +172,13 @@ The exported `ContainerTransportOptions` type describes these options:
 | Option | Meaning |
 | --- | --- |
 | `container` | ID or name of the running container. |
-| `user` | Optional container username or UID, with an optional `:group` or `:gid`. Otherwise Docker uses the container's configured user. |
+| `user` | Optional container username or UID, with an optional `:group` or `:gid`. Otherwise Docker uses the container’s configured user. |
 | `dockerCommand` | Local executable path or argv prefix. Defaults to `'docker'`; for example `['docker', '--context', 'nas']` or `['docker', '--host', 'ssh://nas']`. |
-| `shellCommand` | Interpreter prefix for `runShellCommand()` only. Defaults to `['sh', '-c']` **inside the container**, independently of the caller's OS. Windows containers can use `['pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command']`. |
+| `shellCommand` | Interpreter prefix for `runShellCommand()` only. Defaults to `['sh', '-c']` **inside the container**, independently of the caller’s OS. Windows containers can use `['pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command']`. |
 
 `runShellNeutralCommand()` passes literal argv to `docker exec`; it never inserts `sh -c` or allocates a TTY. Supplying stdin, including an empty string, adds `--interactive`. Generated runtime programs, result-frame filtering, output limits, chunk events and invocation callbacks therefore use the same machinery as the other built-in transports.
 
-For Mage-style custom runners, the direct interface remains unchanged:
+Custom runners such as Mage can use the direct interface:
 
 ```ts
 const invocation = await target.transport.runShellNeutralCommand([target.getRuntime().file, '-'], {
@@ -185,7 +187,7 @@ const invocation = await target.transport.runShellNeutralCommand([target.getRunt
 })
 ```
 
-Per-command working directories and environment variables remain the custom runner's responsibility; the transport does not add a second cwd/env policy. Shell-neutral execution and runtime discovery do not require a shell or SSH server inside the container. Only an explicit `runShellCommand()` needs the configured interpreter.
+Per-command working directories and environment variables remain the custom runner’s responsibility; the transport does not add a second cwd/env policy. Shell-neutral execution and runtime discovery do not require a shell or SSH server inside the container. Only an explicit `runShellCommand()` needs the configured interpreter.
 
 Subclass `ContainerTransport` and override the protected `getDockerBaseCommand()` or `runContainer(command, options)` hooks when needed. A replacement execution path must retain the framing and chunk-callback contract described below.
 
@@ -284,7 +286,7 @@ const target = new RemoteTarget('tower', {
 })
 ```
 
-The relay applies when the SSH session is session 0 and the SSH user has a running `explorer.exe` in another session. Otherwise, for example on Linux targets, when nobody is logged in or when `sshd` already runs in the desktop session, commands run directly as before. Commands run without elevation in the desktop session, even if the SSH session is elevated. Handing over adds roughly half a second per invocation. If the SSH connection drops, the relayed process tree is killed.
+The relay applies when the SSH session is session 0 and the SSH user has a running `explorer.exe` in another session. Otherwise, for example on Linux targets, when nobody is logged in or when `sshd` already runs in the desktop session, commands run directly. GUI programs started by `exec()` open their windows on the desktop. Commands run without elevation in the desktop session, even if the SSH session is elevated. Handing over adds roughly half a second per invocation. If the SSH connection drops, the relayed process tree is killed.
 
 ## Output, errors and deadlines
 
@@ -340,9 +342,10 @@ Select `runtimeCandidates: ['bun']` for the command form above. Node and Deno re
 - `exec()` returns a structured invocation result for nonzero command exits, command-spawn failures and invocation timeouts. Transport, discovery or malformed-result failures can reject. Cancellation through an `AbortSignal` rejects with the original signal reason.
 - shell builtins still require an explicit shell invocation, for example `['pwsh', '-Command', 'echo hello']`.
 - JSX is normalized to a tiny built-in object-based runtime so simple TSX works without React.
-- exported and returned values preserve `Map`, `Set`, `Date`, `URL`, `RegExp`, `DataView`, `ArrayBuffer`, `Buffer` and supported typed arrays. Negative zero and sparse array holes survive the JSON wire boundary. `Float16Array` requires support in the caller; an unsupported caller receives an explicit error. Functions and cycles become descriptive strings, and shared-reference identity is not preserved.
+- exported and returned values preserve `Map`, `Set`, `Date`, `URL`, `RegExp`, `DataView`, `ArrayBuffer`, `Buffer` and supported typed arrays. `Temporal` values keep their time zone and calendar. Negative zero and sparse array holes survive the JSON wire boundary. Functions and cycles become descriptive strings, and shared-reference identity is not preserved.
 - globals are embedded as JavaScript source, not as installed dependencies. Imported module namespace objects and closure-dependent functions are not portable. Built-in `node:` imports work inside snippets; installed-package and relative-file resolution is runtime-dependent. Node snippets currently use a `data:` module and do not provide a filesystem resolution base.
 - raw function input is serialized with `Function.prototype.toString()` and must be self-contained. Script strings support import syntax but do not capture caller closures either. Pass caller values through explicit `globals` injection.
 - SSH uses batch mode, a 10-second connection timeout and `StrictHostKeyChecking=accept-new` by default. Pre-provision a known-hosts file and set `strictHostKeyChecking: 'yes'` when first-use trust is unsuitable.
 - timeout and cancellation cleanup first request termination, then escalate after 500 ms and bound stream cleanup. This can add up to roughly one second after a deadline. Killing an SSH client does not guarantee remote process-tree cleanup; commands that survive connection teardown require target-specific cleanup.
-- the SSH matrix integration tests require Docker and SSH. Test keys are generated with `make-ssh-keys`. `REMOTE_TARGET_SKIP_INTEGRATION=1` skips the matrix before probing those tools. The matrix isolates SSH configuration and host-key storage, bounds child processes and removes only its own containers, image tags and temporary files.
+- the SSH matrix integration tests require Docker and SSH. Test keys are generated with `make-ssh-keys`. `REMOTE_TARGET_SKIP_INTEGRATION=1` skips the matrix before probing Docker. The matrix isolates SSH configuration and host-key storage, bounds child processes and removes only its own containers, image tags and temporary files.
+- `bun run test:package` builds the package, installs the resulting tarball into an empty project and checks it with Bun, Node and the type checker.
