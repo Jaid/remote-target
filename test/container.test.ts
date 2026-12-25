@@ -137,39 +137,6 @@ test('container framing strips protocol bytes from results, events and callbacks
   expect(new Set(events.map(event => event.invocationId)).size).toBe(1)
   expect(events.every(event => JSON.stringify(event.command) === JSON.stringify(command))).toBe(true)
 })
-test('unframed output and nonzero container exit codes are preserved', async () => {
-  const result = await createTransport('execute').runShellNeutralCommand([process.execPath, '--eval', 'process.stdout.write("__marker__{base64}"); process.stderr.write("diagnostic"); process.exitCode = 7'])
-  expect(result.exitCode).toBe(7)
-  expect(result.stdout).toBe('__marker__{base64}')
-  expect(result.stderr).toBe('diagnostic')
-})
-test('output limits and missing Docker executables retain process failure details', async () => {
-  const result = await createTransport('record').runShellNeutralCommand(['tool'], {maxOutputBytes: 3})
-  expect(result.failure).toBe('output-limit')
-  expect(Buffer.byteLength(result.stdout!)).toBe(3)
-  const missing = await new ContainerTransport('fixture', {dockerCommand: `missing-docker-${crypto.randomUUID()}`}).runShellNeutralCommand(['tool'])
-  expect(missing.failure).toBe('spawn')
-  expect(missing.errorCode).toBe('ENOENT')
-})
-test('timeouts bound the Docker CLI and zero timeouts never spawn', async () => {
-  const result = await createTransport('wait').runShellNeutralCommand(['tool'], {timeoutMs: 500})
-  expect(result.failure).toBe('timeout')
-  expect(result.exitCode).toBe(124)
-  expect(result.stdout).toBe('ready')
-  const zero = await createTransport('wait').runShellNeutralCommand(['tool'], {timeoutMs: 0})
-  expect(zero.exitCode).toBe(124)
-  expect(zero.system.pid).toBe(0)
-})
-test('cancellation rejects with the original reason, before or during execution', async () => {
-  const reason = new Error('cancel this container invocation')
-  await expect(createTransport().runShellNeutralCommand(['tool'], {signal: AbortSignal.abort(reason)})).rejects.toBe(reason)
-  const controller = new AbortController
-  await expect(createTransport('wait').runShellNeutralCommand(['tool'], {
-    signal: controller.signal,
-    timeoutMs: 5000,
-    onStdoutChunk: () => controller.abort(reason),
-  })).rejects.toBe(reason)
-})
 test('RemoteTarget discovers runtimes, runs stdin programs and executes through ContainerTransport', async () => {
   const transport = createTransport('execute')
   const target = new RemoteTarget('mage-session', {

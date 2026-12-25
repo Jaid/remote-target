@@ -1,4 +1,4 @@
-import type {InvocationResult, SshShell, TransportCommandOptions, WindowsSession} from '#src/lib/remoteTarget/types.ts'
+import type {InvocationResult, SshShell, TransportCommandOptions, WindowsSession} from '#src/main.ts'
 
 import {expect, test} from 'bun:test'
 import {tmpdir} from 'node:os'
@@ -8,25 +8,20 @@ import fs from 'fs-extra'
 
 import {runProcess} from '#src/lib/remoteTarget/runProcess.ts'
 import {encodeShellCommand, escapePosix} from '#src/lib/transport/encodeShellCommand.ts'
-import {LocalTargetTransport} from '#src/lib/transport/LocalTargetTransport.ts'
-import {SshTargetTransport} from '#src/lib/transport/SshTargetTransport.ts'
-import RemoteTarget from '#src/main.ts'
+import RemoteTarget, {LocalTargetTransport, SshTargetTransport} from '#src/main.ts'
 
 class ShellTransport extends SshTargetTransport {
   noRuntime = false
   readonly prefix: Array<string>
-  constructor(prefix: Array<string>, windowsSession?: WindowsSession) {
+  constructor(prefix: Array<string>, windowsSession: WindowsSession = 'desktop') {
     super({
       host: 'fixture',
       windowsSession,
     })
     this.prefix = prefix
   }
-  getArgv() {
-    return this.getSshBaseCommand()
-  }
   override async runShellNeutralCommand(command: Array<string>, options?: TransportCommandOptions): Promise<InvocationResult> {
-    if (this.noRuntime && ['bun', 'deno', 'node'].includes(command[0]) && command[1] === '--version') {
+    if (this.noRuntime && command[1] === '--version') {
       return {
         duration: 0,
         exitCode: 127,

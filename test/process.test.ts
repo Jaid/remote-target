@@ -1,4 +1,4 @@
-import type {InvocationResult} from '#src/lib/remoteTarget/types.ts'
+import type {InvocationResult} from '#src/main.ts'
 
 import {expect, test} from 'bun:test'
 import {tmpdir} from 'node:os'
@@ -26,23 +26,32 @@ test('Node callers survive a child closing stdin during a large write', async ()
   }
 })
 for (const runtime of ['bun', 'node', 'deno'] as const) {
-  test.skipIf(!Bun.which(runtime))(`${runtime}: generated exec tolerates the command closing stdin early`, async () => {
+  const execGenerated = async (command: Array<string>, stdin: string) => {
     const frame = new ResultFrame
-    const wrapper = buildExecWrapper(['node', '--eval', 'process.exit(0)'], frame.marker, {
-      stdin: 'x'.repeat(2_000_000),
+    const wrapper = buildExecWrapper(command, frame.marker, {
+      stdin,
       timeoutMs: 3000,
     })
-    const result = await runProcess(getRuntimeCommand(runtime), {
+    const invocation = await runProcess(getRuntimeCommand({
+      file: runtime,
+      name: runtime,
+    }), {
       frame: frame.options(),
       stdin: wrapper,
       requireStdinDelivery: true,
       timeoutMs: 5000,
     })
-    const payload = frame.read<{
-      ok: boolean
-      result: InvocationResult
-    }>(result, 'Generated exec failed.')
-    expect(payload.result.exitCode).toBe(0)
+    return frame.read(invocation, 'Generated exec failed.').result as InvocationResult
+  }
+  test.skipIf(!Bun.which(runtime))(`${runtime}: generated exec passes stdin through`, async () => {
+    const stdin = 'hello\0\u{2192}'
+    const result = await execGenerated(['node', '--eval', 'process.stdin.pipe(process.stdout)'], stdin)
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toBe(stdin)
+  }, 10_000)
+  test.skipIf(!Bun.which(runtime))(`${runtime}: generated exec tolerates the command closing stdin early`, async () => {
+    const result = await execGenerated(['node', '--eval', 'process.exit(0)'], 'x'.repeat(2_000_000))
+    expect(result.exitCode).toBe(0)
   }, 10_000)
 }
 test('required stdin delivery becomes a structured failure instead of an unhandled event', async () => {
@@ -153,10 +162,7 @@ test('framing handles split markers and UTF-8 separately from user output', asyn
   })
   expect(result.exitCode).toBe(0)
   expect(result.stdout).toBe('before\u{2192}after')
-  expect(frame.read<{
-    ok: boolean
-    value: string
-  }>(result, 'Framing failed.')).toEqual(payload)
+  expect(frame.read(result, 'Framing failed.')).toEqual(payload)
 })
 test('an available error frame survives an output breach in the same chunk', async () => {
   const frame = new ResultFrame(10_000)
@@ -220,7 +226,7 @@ for (const kind of ['missing', 'truncated', 'invalid', 'oversized'] as const) {
   })
 }
 test('raw transport calls keep arbitrary base64 and marker-like stdout unchanged', async () => {
-  const text = `${Buffer.from('Unicode \u{2192}\u{1F9D9}').toString('base64')}__remoteTargetRun_fake__`
+  const text = `${Buffer.from('Unicode \u{2192}\u{1F9D9}').toBase64()}__remoteTarget_fake__`
   const result = await runProcess(node, {
     stdin: `process.stdout.write(${JSON.stringify(text)})`,
     timeoutMs: 5000,

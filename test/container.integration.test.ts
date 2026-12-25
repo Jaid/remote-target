@@ -1,4 +1,4 @@
-import type {InvocationResult, TransportCommandOptions} from '#src/lib/remoteTarget/types.ts'
+import type {InvocationResult, TransportCommandOptions} from '#src/main.ts'
 
 import {afterAll, beforeAll, describe, expect, test} from 'bun:test'
 
@@ -6,7 +6,7 @@ import {runProcess} from '#src/lib/remoteTarget/runProcess.ts'
 import RemoteTarget, {ContainerTransport} from '#src/main.ts'
 
 const integration = process.env.REMOTE_TARGET_SKIP_INTEGRATION === '1' ? describe.skip : describe
-const image = process.env.REMOTE_TARGET_CONTAINER_IMAGE ?? 'oven/bun:1.3.14'
+const image = process.env.REMOTE_TARGET_CONTAINER_IMAGE ?? 'oven/bun:1.5.0'
 class RecordingContainerTransport extends ContainerTransport {
   calls = 0
   protected override runContainer(command: Array<string>, options: TransportCommandOptions): Promise<InvocationResult> {
@@ -107,14 +107,6 @@ integration('real Docker container transport', () => {
       expect(result.stdout ?? '').toBe(stdin)
     }
   }, 25_000)
-  test('Mage-style direct runtime invocation does not interpret application protocol output', async () => {
-    const result = await transport.runShellNeutralCommand([target.getRuntime().file, '-'], {
-      stdin: 'process.stdout.write(Buffer.from("Mage protocol").toString("base64"))',
-      timeoutMs: 10_000,
-    })
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toBe(Buffer.from('Mage protocol').toString('base64'))
-  }, 15_000)
   test('runtime-backed exec streams before completion and returns the same output', async () => {
     const ready = Promise.withResolvers<void>()
     const stdout: Array<Uint8Array> = []

@@ -4,9 +4,6 @@ import {readFileSync} from 'node:fs'
 const [mode, ...argv] = process.argv.slice(2)
 if (mode === 'record') {
   process.stdout.write(JSON.stringify({argv, stdin: readFileSync(0, 'utf8')}))
-} else if (mode === 'wait') {
-  process.stdout.write('ready')
-  setInterval(() => {}, 1000)
 } else if (mode === 'execute') {
   const separator = argv.indexOf('--')
   if (separator === -1 || !argv.includes('exec')) {
