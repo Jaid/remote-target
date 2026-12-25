@@ -34,11 +34,9 @@ async function collectDiscovery(timeoutMs: number, run: typeof runProcess, runti
       current = 'deno'
     }
     const firstLine = (value: string | undefined) => value?.split(/\r?\n/u).find(line => line.trim())?.trim()
-    const paths = Object.entries(process.env).find(([key]) => key.toLowerCase() === 'path')?.[1]?.split(path.delimiter) ?? []
+    // Bun prepends a temporary folder with `bun` and `node` links to itself, neither of which the shell would find.
+    const paths = Object.entries(process.env).find(([key]) => key.toLowerCase() === 'path')?.[1]?.split(path.delimiter).filter(directory => !/[/\\]bun-node-[\da-f]+[/\\]*$/u.test(directory)) ?? []
     const findExecutable = (name: string) => {
-      if (name === current) {
-        return process.execPath
-      }
       const suffixes = process.platform === 'win32' ? ['', '.exe', '.com'] : ['']
       for (const directory of paths) {
         for (const suffix of suffixes) {
@@ -51,6 +49,10 @@ async function collectDiscovery(timeoutMs: number, run: typeof runProcess, runti
             return file
           } catch {}
         }
+      }
+      // PATH takes precedence because it can contain a wrapper script that prepares the environment for the actual executable.
+      if (name === current) {
+        return process.execPath
       }
     }
     for (const name of runtimeNames) {

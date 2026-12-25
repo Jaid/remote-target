@@ -469,7 +469,6 @@ const createRuntimeContext = async (baseCase: BaseCase, runtimeCase: RuntimeCase
       sshShell: 'posix',
       sshOptions: ['StrictHostKeyChecking=yes', 'IdentitiesOnly=yes', 'LogLevel=ERROR'],
       port: runtimeContextDraft.hostPort,
-      runtimeCandidates: [runtimeCase.id],
       user: 'root',
     })
     await remoteTarget.init()
@@ -520,7 +519,7 @@ for (const baseCase of baseCases) {
             throw new Error(`Expected ${baseCase.id} to be detected as Linux.`)
           }
           expect(runtimeContext.discovery.os.distribution).toBe(baseCase.expectedDistribution)
-          expect(runtimeContext.discovery.runtimes.length).toBeGreaterThan(0)
+          expect(runtimeContext.discovery.runtimes.map(runtime => runtime.name)).toEqual([runtimeCase.id])
           if (!discoveredRuntime) {
             throw new Error(`Expected ${baseCase.id} to expose ${runtimeCase.id} in its discovered runtimes.`)
           }
