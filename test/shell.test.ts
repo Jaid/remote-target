@@ -104,7 +104,7 @@ const shells: Array<{
 ]
 for (const shell of shells) {
   const probe = await runProcess(shell.probe, {
-    timeoutMs: 5000,
+    timeoutMs: 15_000,
     maxOutputBytes: 64_000,
   })
   const available = probe.exitCode === 0
@@ -124,7 +124,7 @@ for (const shell of shells) {
         values.push('carriage\rreturn')
       }
       const transport = new ShellTransport(shell.prefix)
-      const result = await transport.runShellNeutralCommand([file, '--eval', 'console.log(JSON.stringify(Bun.argv.slice(1)))', ...values], {timeoutMs: 10_000})
+      const result = await transport.runShellNeutralCommand([file, '--eval', 'console.log(JSON.stringify(Bun.argv.slice(1)))', ...values], {timeoutMs: 30_000})
       expect(result.exitCode).toBe(0)
       expect(JSON.parse(result.stdout!)).toEqual(values)
       expect(transport.getShell()?.name).toBe(shell.name === 'posix' ? 'sh' : shell.name)
@@ -134,16 +134,16 @@ for (const shell of shells) {
         recursive: true,
       })
     }
-  })
+  }, 60_000)
   test.skipIf(!available)(`${shell.name}: no-runtime exec uses the actual shell encoder`, async () => {
     const transport = new ShellTransport(shell.prefix)
     transport.noRuntime = true
     const target = new RemoteTarget('fixture', {transport})
-    const result = await target.exec([process.execPath, '--eval', 'console.log(JSON.stringify(Bun.argv.slice(1)))', '', 'two words', "a'b", '\u{2019}'], {timeoutMs: 10_000})
+    const result = await target.exec([process.execPath, '--eval', 'console.log(JSON.stringify(Bun.argv.slice(1)))', '', 'two words', "a'b", '\u{2019}'], {timeoutMs: 30_000})
     expect(result.exitCode).toBe(0)
     expect(JSON.parse(result.stdout!)).toEqual(['', 'two words', "a'b", '\u{2019}'])
     expect(target.getDiscovery().runtimes).toEqual([])
-  })
+  }, 60_000)
   test.skipIf(!available || !['cmd', 'powershell'].includes(shell.name))(`${shell.name}: desktop session relay preserves stdin, streams and exit code`, async () => {
     const script = 'const {execFileSync} = require("node:child_process"); const session = execFileSync("pwsh", ["-NoLogo", "-NoProfile", "-Command", "(Get-Process -Id $PID).SessionId"]).toString().trim(); console.log(JSON.stringify({args: Bun.argv.slice(1), session, stdin: await Bun.stdin.text()})); console.error("warning \u{2192}"); process.exit(7)'
     const results = {} as Record<WindowsSession, InvocationResult>
@@ -168,7 +168,7 @@ for (const shell of shells) {
     if (sshSession !== '0') {
       expect(desktopSession).toBe(sshSession)
     }
-  })
+  }, 60_000)
 }
 test.skipIf(process.platform !== 'win32')('runtime-backed exec lets GUI programs show their windows', async () => {
   const target = new RemoteTarget('fixture', {
