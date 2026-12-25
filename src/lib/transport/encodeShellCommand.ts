@@ -25,7 +25,7 @@ export const escapeFish = createEscaper(value => {
   if (value.includes('\0')) {
     throw new TypeError('Fish arguments cannot contain NUL.')
   }
-  return value.length === 0 ? "''" : [...value].map(escapeFishCodePoint).join('')
+  return value.length === 0 ? "''" : Array.from(value, escapeFishCodePoint).join('')
 }, items => items.join(' '))
 
 export type EncodeShellCommandOptions = {
@@ -52,8 +52,8 @@ export const encodeShellCommand = (command: Array<string>, shell: SshShell, opti
   // Only fixed ASCII syntax and base64 cross cmd.exe; argv are interpreted by modern PowerShell.
   if (options.desktopSession) {
     // The relay does not fit cmd.exe's 8191-character command line as UTF-16 base64, so it travels gzipped instead.
-    const compressed = gzipSync(powershell, {level: 9}).toString('base64')
+    const compressed = gzipSync(powershell, {level: 9}).toBase64()
     return `pwsh.exe -NoLogo -NoProfile -NonInteractive -Command Invoke-Expression ([IO.StreamReader]::new([IO.Compression.GZipStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String('${compressed}')), [IO.Compression.CompressionMode]::Decompress)).ReadToEnd())`
   }
-  return `pwsh.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(powershell, 'utf16le').toString('base64')}`
+  return `pwsh.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(powershell, 'utf16le').toBase64()}`
 }

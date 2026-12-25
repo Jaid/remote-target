@@ -5,9 +5,6 @@ import {types as t, transformAsync} from '@babel/core'
 import transformReactJsx from '@babel/plugin-transform-react-jsx'
 import transformTypeScript from '@babel/plugin-transform-typescript'
 
-import {toJavaScriptLiteral} from './toJavaScriptLiteral.ts'
-
-const parserPlugins = ['decorators-legacy', 'jsx', 'typescript'] as const
 const largeSourceCompactThreshold = 500_000
 const getExportedName = (node: {
   name?: string
@@ -118,7 +115,6 @@ const createNormalizationPlugin = (options: {
           }
           executableBody.push(statement)
         }
-        const probeProgram = t.program(executableBody.map(statement => t.cloneNode(statement, true)))
         let hasExplicitReturn = false
         programPath.traverse({
           ReturnStatement(returnPath) {
@@ -143,8 +139,6 @@ const createNormalizationPlugin = (options: {
           t.expressionStatement(t.assignmentExpression('=', t.memberExpression(t.identifier('globalThis'), t.stringLiteral(options.exportsKey), true), t.objectExpression([]))),
           invocationStatement,
         ]
-        // The cloned program forces Babel to validate the rewritten body before later transforms.
-        probeProgram
       },
     },
   })
@@ -173,7 +167,7 @@ const ${jsxFactoryName} = (type, props, ...children) => {
     parserOpts: {
       allowAwaitOutsideFunction: true,
       allowReturnOutsideFunction: true,
-      plugins: [...parserPlugins],
+      plugins: ['decorators-legacy', 'jsx', 'typescript'],
     },
     plugins: [
       createNormalizationPlugin({
@@ -185,10 +179,8 @@ const ${jsxFactoryName} = (type, props, ...children) => {
       [
         transformTypeScript,
         {
-          allowNamespaces: true,
           jsxPragma: jsxFactoryName,
           jsxPragmaFrag: jsxFragmentName,
-          onlyRemoveTypeImports: false,
           optimizeConstEnums: true,
         },
       ],

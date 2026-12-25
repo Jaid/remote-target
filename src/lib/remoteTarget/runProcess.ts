@@ -1,4 +1,9 @@
-import type {InvocationResult, ProcessFailure, ProcessOptions} from './types.ts'
+import type {InvocationResult, ProcessFailure, TransportCommandOptions} from './types.ts'
+
+type ProcessOptions = TransportCommandOptions & {
+  /** Whether the process starts without visible windows on Windows. Defaults to `true`, which also hides the windows of GUI programs. */
+  windowsHide?: boolean | undefined
+}
 
 // All runtime dependencies belong inside this function: the same implementation is embedded in remote wrappers.
 export async function runProcess(command: Array<string>, options: ProcessOptions = {}): Promise<InvocationResult> {
@@ -62,8 +67,6 @@ export async function runProcess(command: Array<string>, options: ProcessOptions
         return
       }
       if (pending.length > 0) {
-        // The lifecycle callbacks are installed only after all helpers are initialized.
-
         capture(stdoutChunks, pending, options.onStdoutChunk)
         pending = Buffer.alloc(0)
       }

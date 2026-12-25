@@ -7,11 +7,11 @@ export type ContainerTransportOptions = {
   /** ID or name of an existing, running container. The transport does not own its lifecycle. */
   container: string
   /** Local Docker executable or argv prefix, for example ['docker', '--context', 'nas']. */
-  dockerCommand?: ReadonlyArray<string> | string
+  dockerCommand?: ReadonlyArray<string> | string | undefined
   /** Interpreter prefix for runShellCommand() only. Defaults to ['sh', '-c'] inside the container. */
-  shellCommand?: ReadonlyArray<string>
+  shellCommand?: ReadonlyArray<string> | undefined
   /** Container username or UID, optionally followed by :group or :gid. */
-  user?: string
+  user?: string | undefined
 }
 
 const validateCommand = (command: ReadonlyArray<string>) => {
@@ -28,7 +28,7 @@ export class ContainerTransport extends TargetTransport {
   readonly container: string
   readonly dockerCommand: ReadonlyArray<string>
   readonly shellCommand: ReadonlyArray<string>
-  readonly user?: string
+  readonly user: string | undefined
 
   constructor(input: ContainerTransportOptions | string, extraOptions: Omit<ContainerTransportOptions, 'container'> = {}) {
     super()

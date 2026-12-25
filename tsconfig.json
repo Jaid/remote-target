@@ -1,5 +1,11 @@
 {
   "extends": "./node_modules/tsconfig-jaid-bun/base.json",
+  "compilerOptions": {
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
   "exclude": [
     "test/fixture/script/hello.ts"
   ]

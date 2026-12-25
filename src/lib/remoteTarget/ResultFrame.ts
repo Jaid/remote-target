@@ -4,7 +4,7 @@ import {RemoteTargetError} from './RemoteTargetError.ts'
 import {deserializeTransportValue} from './serialize.ts'
 
 type Payload = {
-  error?: unknown
+  [key: string]: unknown
   ok: boolean
 }
 
@@ -37,7 +37,7 @@ export class ResultFrame {
     this.maxBytes = maxBytes
   }
 
-  options(): TransportCommandOptions['frame'] {
+  options() {
     return {
       marker: this.marker,
       maxBytes: this.maxBytes,
@@ -47,11 +47,11 @@ export class ResultFrame {
       onFrame: json => {
         this.#json = json
       },
-    }
+    } satisfies TransportCommandOptions['frame']
   }
 
-  read<Value extends Payload>(result: InvocationResult, purpose: string): Value {
-    let payload: Value | undefined
+  read(result: InvocationResult, purpose: string): Payload {
+    let payload: Payload | undefined
     let cause: unknown
     if (this.#json !== undefined && !this.#error) {
       try {
@@ -59,7 +59,7 @@ export class ResultFrame {
         if (!parsed || typeof parsed !== 'object' || !('ok' in parsed) || typeof parsed.ok !== 'boolean') {
           this.#error = 'Invalid result envelope.'
         } else {
-          payload = parsed as Value
+          payload = parsed as Payload
           if (!payload.ok && payload.error !== undefined) {
             cause = deserializeTransportValue(payload.error)
           }

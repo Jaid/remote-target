@@ -1,8 +1,9 @@
 import type {InvocationOptions, RuntimeName} from './types.ts'
 
+import toJavaScriptLiteral from 'serialize-javascript'
+
 import {runProcess} from './runProcess.ts'
 import {serializeTransportValue} from './serialize.ts'
-import {toJavaScriptLiteral} from './toJavaScriptLiteral.ts'
 
 const prelude = (marker: string) => String.raw`
 import {Buffer} from 'node:buffer'
@@ -46,10 +47,10 @@ try {
 
 export const buildRunWrapper = (normalizedCode: string, globals: Record<string, unknown>, marker: string, exportsKey: string, returnValueKey: string, runtimeName: RuntimeName) => `
 ${prelude(marker)}
-const source = Buffer.from(${toJavaScriptLiteral(Buffer.from(normalizedCode).toString('base64'))}, 'base64')
+const source = ${toJavaScriptLiteral(Buffer.from(normalizedCode).toBase64())}
 // Node does not support blob: modules; Bun supports large modules more reliably through a blob URL.
 const useBlob = ${runtimeName !== 'node'}
-const moduleUrl = useBlob ? URL.createObjectURL(new Blob([source], {type: 'text/javascript;charset=utf-8'})) : 'data:text/javascript;base64,' + source.toString('base64')
+const moduleUrl = useBlob ? URL.createObjectURL(new Blob([Uint8Array.fromBase64(source)], {type: 'text/javascript;charset=utf-8'})) : 'data:text/javascript;base64,' + source
 const exportsKey = ${toJavaScriptLiteral(exportsKey)}
 const returnValueKey = ${toJavaScriptLiteral(returnValueKey)}
 Object.assign(globalThis, ${toJavaScriptLiteral(globals)})

@@ -32,27 +32,23 @@ export abstract class TargetTransport {
         listener(event)
       }
     }
+    const stderr = (chunk: Uint8Array) => {
+      options.onStderrChunk?.(chunk)
+      emit('stderr', chunk)
+    }
+    const stdout = (chunk: Uint8Array) => {
+      options.onStdoutChunk?.(chunk)
+      emit('stdout', chunk)
+    }
     return {
       invocationId,
       options: {
         ...options,
-        onStderrChunk: (chunk: Uint8Array) => {
-          options.onStderrChunk?.(chunk)
-          emit('stderr', chunk)
-        },
-        onStdoutChunk: (chunk: Uint8Array) => {
-          options.onStdoutChunk?.(chunk)
-          emit('stdout', chunk)
-        },
+        onStderrChunk: stderr,
+        onStdoutChunk: stdout,
       } satisfies TransportCommandOptions,
-      stderr: (chunk: Uint8Array) => {
-        options.onStderrChunk?.(chunk)
-        emit('stderr', chunk)
-      },
-      stdout: (chunk: Uint8Array) => {
-        options.onStdoutChunk?.(chunk)
-        emit('stdout', chunk)
-      },
+      stderr,
+      stdout,
     }
   }
 

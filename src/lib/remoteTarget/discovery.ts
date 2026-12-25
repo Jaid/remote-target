@@ -1,32 +1,26 @@
 import type {TargetTransport} from '../transport/base/TargetTransport.ts'
+import type {InvocationDeadline} from './InvocationDeadline.ts'
 import type {DiscoveryInfo, LinuxDistribution, OsInfo, RuntimeInfo, RuntimeName, ShellInfo, ShellName} from './types.ts'
 
-import {InvocationDeadline} from './InvocationDeadline.ts'
 import {RemoteTargetError} from './RemoteTargetError.ts'
 import {ResultFrame} from './ResultFrame.ts'
 import {runProcess} from './runProcess.ts'
 
-type DiscoverySections = {
-  os?: boolean
-  runtimes?: boolean
-  shell?: boolean
-}
+/** The sections that still have to be discovered. */
+type DiscoverySections = Record<'os' | 'runtimes' | 'shell', boolean>
 
 // Embedded remotely; all runtime dependencies and helper state remain inside this function.
-async function collectDiscovery(timeoutMs: number, run: typeof runProcess, runtimeNames: Array<RuntimeName>, sections: DiscoverySections = {}): Promise<Omit<DiscoveryInfo, 'bootstrapRuntime'>> {
+async function collectDiscovery(timeoutMs: number, run: typeof runProcess, runtimeNames: Array<RuntimeName>, sections: DiscoverySections): Promise<Omit<DiscoveryInfo, 'bootstrapRuntime'>> {
   const fs = await import('node:fs')
   const path = await import('node:path')
   const os = await import('node:os')
   const {default: process} = await import('node:process')
   const deadline = performance.now() + timeoutMs
-  const discoverOs = sections.os !== false
-  const discoverRuntimes = sections.runtimes !== false
-  const discoverShell = sections.shell !== false
   // These helpers must remain inside the function embedded on the target.
   // eslint-disable-next-line unicorn/consistent-function-scoping
   const normalizePath = (value: string) => value.replaceAll('\\', '/')
   const runtimes: Array<RuntimeInfo> = []
-  if (discoverRuntimes) {
+  if (sections.runtimes) {
     let current: RuntimeName = 'node'
     if (typeof Bun === 'object') {
       current = 'bun'
@@ -34,8 +28,8 @@ async function collectDiscovery(timeoutMs: number, run: typeof runProcess, runti
       current = 'deno'
     }
     const firstLine = (value: string | undefined) => value?.split(/\r?\n/u).find(line => line.trim())?.trim()
-    // Bun prepends a temporary folder with `bun` and `node` links to itself, neither of which the shell would find.
-    const paths = Object.entries(process.env).find(([key]) => key.toLowerCase() === 'path')?.[1]?.split(path.delimiter).filter(directory => !/[/\\]bun-node-[\da-f]+[/\\]*$/u.test(directory)) ?? []
+    // Bun prepends a temporary folder with links to itself, named “bun” and “node”, which the shell of the target does not know about.
+    const paths = Object.entries(process.env).find(([key]) => key.toLowerCase() === 'path')?.[1]?.split(path.delimiter).filter(directory => !/[/\\]bun-node-[^/\\]+[/\\]*$/u.test(directory)) ?? []
     const findExecutable = (name: string) => {
       const suffixes = process.platform === 'win32' ? ['', '.exe', '.com'] : ['']
       for (const directory of paths) {
@@ -89,7 +83,7 @@ async function collectDiscovery(timeoutMs: number, run: typeof runProcess, runti
     }
   }
   let osInfo: OsInfo = {name: 'unknown'}
-  if (discoverOs) {
+  if (sections.os) {
     let distribution: LinuxDistribution = 'unknown'
     if (process.platform === 'linux') {
       try {
@@ -120,17 +114,12 @@ async function collectDiscovery(timeoutMs: number, run: typeof runProcess, runti
     }
   }
   let shell: ShellInfo = {name: 'unknown'}
-  if (discoverShell) {
+  if (sections.shell) {
     const shellFile = process.platform === 'win32' ? process.env.ComSpec : process.env.SHELL
     const basename = path.basename(shellFile ?? '').toLowerCase().replace(/\.exe$/u, '')
-    let shellName: ShellName = 'unknown'
-    if (basename === 'pwsh' || basename === 'powershell') {
-      shellName = 'powershell'
-    } else if (basename === 'cmd' || basename === 'fish' || basename === 'sh' || basename === 'bash' || basename === 'zsh') {
-      shellName = basename
-    }
+    const shellNames: Array<ShellName> = ['bash', 'cmd', 'fish', 'powershell', 'sh', 'zsh']
     shell = {
-      name: shellName,
+      name: shellNames.find(name => name === (basename === 'pwsh' ? 'powershell' : basename)) ?? 'unknown',
       ...shellFile ? {file: normalizePath(shellFile)} : {},
     }
   }
@@ -141,9 +130,7 @@ async function collectDiscovery(timeoutMs: number, run: typeof runProcess, runti
   }
 }
 
-export const getRuntimeCommand = (runtime: RuntimeInfo | RuntimeName) => {
-  const name = typeof runtime === 'string' ? runtime : runtime.name
-  const file = typeof runtime === 'string' ? runtime : runtime.file
+export const getRuntimeCommand = ({file, name}: RuntimeInfo) => {
   if (name === 'bun') {
     return [file, '-']
   }
@@ -154,11 +141,7 @@ export const getRuntimeCommand = (runtime: RuntimeInfo | RuntimeName) => {
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
-const isDiscoveryInfo = (value: {
-  os?: unknown
-  runtimes?: unknown
-  shell?: unknown
-}): value is Omit<DiscoveryInfo, 'bootstrapRuntime'> => {
+const isDiscoveryInfo = (value: Record<string, unknown>): value is Omit<DiscoveryInfo, 'bootstrapRuntime'> => {
   if (!isRecord(value.os) || !isRecord(value.shell) || !Array.isArray(value.runtimes)) {
     return false
   }
@@ -175,7 +158,7 @@ const isDiscoveryInfo = (value: {
   return runtimes.every((runtime: unknown) => isRecord(runtime) && typeof runtime.file === 'string' && ['bun', 'deno', 'node'].includes(String(runtime.name)) && (runtime.version === undefined || typeof runtime.version === 'string'))
 }
 
-export const discoverTarget = async (transport: TargetTransport, bootstrapRuntime: RuntimeInfo, runtimeNames: Array<RuntimeName> = ['bun', 'node', 'deno'], deadline = new InvocationDeadline({timeoutMs: 30_000}), sections: DiscoverySections = {}): Promise<DiscoveryInfo> => {
+export const discoverTarget = async (transport: TargetTransport, bootstrapRuntime: RuntimeInfo, runtimeNames: Array<RuntimeName>, deadline: InvocationDeadline, sections: DiscoverySections): Promise<DiscoveryInfo> => {
   const frame = new ResultFrame(65_536)
   const result = await transport.runShellNeutralCommand(getRuntimeCommand(bootstrapRuntime), {
     ...deadline.options(),
@@ -184,14 +167,9 @@ export const discoverTarget = async (transport: TargetTransport, bootstrapRuntim
     requireStdinDelivery: true,
     stdin: `const run = ${runProcess.toString()}
 const collect = ${collectDiscovery.toString()}
-console.log(${JSON.stringify(frame.marker)} + JSON.stringify({ok: true, ...await collect(${deadline.remaining() ?? 30_000}, run, ${JSON.stringify(runtimeNames)}, ${JSON.stringify(sections)})}))`,
+console.log(${JSON.stringify(frame.marker)} + JSON.stringify({ok: true, ...await collect(${deadline.remaining() ?? Number.POSITIVE_INFINITY}, run, ${JSON.stringify(runtimeNames)}, ${JSON.stringify(sections)})}))`,
   })
-  const raw = frame.read<{
-    ok: boolean
-    os?: unknown
-    runtimes?: unknown
-    shell?: unknown
-  }>(result, `Failed to discover target details using ${bootstrapRuntime.name}.`)
+  const raw = frame.read(result, `Failed to discover target details using ${bootstrapRuntime.name}.`)
   if (!isDiscoveryInfo(raw)) {
     throw new RemoteTargetError('Invalid discovery payload.', result)
   }
@@ -214,51 +192,38 @@ const probe = async (transport: TargetTransport, command: Array<string>, deadlin
   }
   return result
 }
+const discoverOsWithoutRuntime = async (transport: TargetTransport, deadline: InvocationDeadline): Promise<OsInfo> => {
+  const kernel = await probe(transport, ['uname', '-s'], deadline)
+  if (kernel.exitCode === 0 && kernel.stdout?.trim().toLowerCase() === 'linux') {
+    return {
+      name: 'linux',
+      distribution: 'unknown',
+    }
+  }
+  const shellName = transport.getShell()?.name
+  return {name: shellName === 'powershell' || shellName === 'cmd' ? 'windows' : 'unknown'}
+}
 
-export const discoverWithoutRuntime = async (transport: TargetTransport, deadline = new InvocationDeadline({timeoutMs: 30_000}), sections: Pick<DiscoverySections, 'os' | 'shell'> = {}): Promise<DiscoveryInfo> => {
-  const shell = sections.shell === false ? undefined : transport.getShell()
-  if (sections.os === false) {
-    return {
-      os: {name: 'unknown'},
-      runtimes: [],
-      shell: shell ?? {name: 'unknown'},
-    }
-  }
-  const linux = await probe(transport, ['uname', '-s'], deadline)
-  if (linux.exitCode === 0 && linux.stdout?.trim().toLowerCase() === 'linux') {
-    return {
-      os: {
-        name: 'linux',
-        distribution: 'unknown',
-      },
-      runtimes: [],
-      shell: shell ?? {name: 'unknown'},
-    }
-  }
-  if (shell?.name === 'powershell' || shell?.name === 'cmd') {
-    return {
-      os: {name: 'windows'},
-      runtimes: [],
-      shell,
-    }
-  }
+export const discoverWithoutRuntime = async (transport: TargetTransport, deadline: InvocationDeadline, sections: DiscoverySections): Promise<DiscoveryInfo> => {
+  const os: OsInfo = sections.os ? await discoverOsWithoutRuntime(transport, deadline) : {name: 'unknown'}
   return {
-    os: {name: 'unknown'},
+    os,
     runtimes: [],
-    shell: shell ?? {name: 'unknown'},
+    // Probing the OS makes the transport detect its shell.
+    shell: transport.getShell() ?? {name: 'unknown'},
   }
 }
 
-export const probeBootstrapRuntime = async (transport: TargetTransport, runtimeNames: Array<RuntimeName> = ['bun', 'node', 'deno'], deadline = new InvocationDeadline({timeoutMs: 30_000}), sections: DiscoverySections = {}): Promise<DiscoveryInfo | undefined> => {
+export const probeBootstrapRuntime = async (transport: TargetTransport, runtimeNames: Array<RuntimeName>, deadline: InvocationDeadline, sections: DiscoverySections): Promise<DiscoveryInfo | undefined> => {
   for (const name of runtimeNames) {
-    const version = await probe(transport, [name, '--version'], deadline)
-    if (version.exitCode !== 0) {
+    const result = await probe(transport, [name, '--version'], deadline)
+    if (result.exitCode !== 0) {
       continue
     }
     const runtime: RuntimeInfo = {
       file: name,
       name,
-      version: name === 'deno' ? version.stdout?.trim().split(/\r?\n/u)[0]?.replace(/^deno /u, '') : version.stdout?.trim().split(/\r?\n/u)[0],
+      version: result.stdout?.trim().split(/\r?\n/u, 1)[0]?.replace(/^deno /u, ''),
     }
     // A runtime that starts but cannot execute discovery is not an absent runtime.
     return discoverTarget(transport, runtime, runtimeNames, deadline, sections)

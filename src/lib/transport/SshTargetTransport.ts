@@ -13,13 +13,13 @@ export type SshTargetTransportOptions = Pick<RemoteTargetOptions, 'host' | 'keyF
 export class SshTargetTransport extends TargetTransport {
   readonly destination: string
   readonly host: string
-  readonly keyFile?: string
-  readonly port?: number
-  readonly user?: string
+  readonly keyFile: string | undefined
+  readonly port: number | undefined
+  readonly user: string | undefined
   readonly windowsSession: WindowsSession
   readonly #options: SshTargetTransportOptions
-  #shell?: SshShell
-  #shellPromise?: Promise<SshShell>
+  #shell: SshShell | undefined
+  #shellPromise: Promise<SshShell> | undefined
 
   constructor(options: SshTargetTransportOptions) {
     super()
@@ -70,10 +70,10 @@ export class SshTargetTransport extends TargetTransport {
   }
 
   override async runShellNeutralCommand(command: Array<string>, options: TransportCommandOptions = {}): Promise<InvocationResult> {
-    const deadline = new InvocationDeadline(options)
     if (!command[0] || command.some(argument => argument.includes('\0'))) {
       throw new TypeError('Expected a non-empty command without NUL arguments.')
     }
+    const deadline = new InvocationDeadline(options)
     const shell = this.#shell ?? await deadline.wait(this.resolveShell())
     const source = encodeShellCommand(command, shell, {desktopSession: this.windowsSession === 'desktop'})
     const result = await this.runSsh(source, this.createChunkEmitter(command, {

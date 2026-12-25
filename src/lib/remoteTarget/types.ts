@@ -15,35 +15,31 @@ export type OsInfo =
   | {
     distribution: LinuxDistribution
     name: 'linux'
-    release?: string
+    release?: string | undefined
   }
-    | {
-      name: 'unknown'
-      release?: string
-    }
-    | {
-      name: 'windows'
-      release?: string
-    }
+  | {
+    name: 'unknown' | 'windows'
+    release?: string | undefined
+  }
 
 export type ShellInfo = {
-  file?: string
+  file?: string | undefined
   name: ShellName
 }
 
 export type ProcessFailure = 'output-limit' | 'protocol' | 'signal' | 'spawn' | 'stdin' | 'stream' | 'timeout'
 export type InvocationControls = {
-  signal?: AbortSignal
-  timeoutMs?: number
+  signal?: AbortSignal | undefined
+  timeoutMs?: number | undefined
 }
 
 export type InvocationResult = {
   duration: number
-  errorCode?: string
+  errorCode?: string | undefined
   exitCode: number
-  failure?: ProcessFailure
-  stderr?: string
-  stdout?: string
+  failure?: ProcessFailure | undefined
+  stderr?: string | undefined
+  stdout?: string | undefined
   system: {pid: number}
 }
 
@@ -52,20 +48,24 @@ export type ExecResult = InvocationResult & {command: Array<string>}
 export type RuntimeInfo = {
   file: string
   name: RuntimeName
-  version?: string
+  version?: string | undefined
 }
 
 export type DiscoveryInfo = {
-  bootstrapRuntime?: RuntimeInfo
+  bootstrapRuntime?: RuntimeInfo | undefined
   os: OsInfo
   runtimes: Array<RuntimeInfo>
   shell: ShellInfo
 }
 
-export type RemoteTargetAssumptions = Partial<Pick<DiscoveryInfo, 'os' | 'runtimes' | 'shell'>>
+export type RemoteTargetAssumptions = {
+  os?: OsInfo | undefined
+  runtimes?: Array<RuntimeInfo> | undefined
+  shell?: ShellInfo | undefined
+}
 
 export type RunResult = InvocationResult & {
-  exports?: Record<string, unknown>
+  exports?: Record<string, unknown> | undefined
   inputCode: string
   normalizedCode: string
   returnValue?: unknown
@@ -77,18 +77,18 @@ export type RemoteTargetOptions = {
   globals: Record<string, unknown>
   host: string
   initializationTimeoutMs: number
-  keyFile?: string
-  knownHostsFile?: string
-  port?: number
+  keyFile?: string | undefined
+  knownHostsFile?: string | undefined
+  port?: number | undefined
   runtimeCandidates: Array<RuntimeName>
-  sshConfigFile?: string
-  sshOptions?: Array<string>
-  sshShell?: SshShell
-  strictHostKeyChecking?: 'accept-new' | 'yes'
-  transport?: TargetTransport
-  user?: string
+  sshConfigFile?: string | undefined
+  sshOptions?: Array<string> | undefined
+  sshShell?: SshShell | undefined
+  strictHostKeyChecking?: 'accept-new' | 'yes' | undefined
+  transport?: TargetTransport | undefined
+  user?: string | undefined
   /** Where commands run on Windows SSH targets. `desktop` hands them to the SSH user's interactive desktop session if there is one, `ssh` keeps them in the non-interactive SSH session. Defaults to `desktop`. */
-  windowsSession?: WindowsSession
+  windowsSession?: WindowsSession | undefined
 }
 
 export type RemoteTargetConstructorOptions = Omit<Partial<RemoteTargetOptions>, 'host'>
@@ -111,24 +111,19 @@ export type TransportCommandOptions = {
     maxBytes: number
     onError: (message: string) => void
     onFrame: (json: string) => void
-  }
-  maxOutputBytes?: number
-  onStderrChunk?: (chunk: Uint8Array) => void
-  onStdoutChunk?: (chunk: Uint8Array) => void
+  } | undefined
+  maxOutputBytes?: number | undefined
+  onStderrChunk?: ((chunk: Uint8Array) => void) | undefined
+  onStdoutChunk?: ((chunk: Uint8Array) => void) | undefined
   /** Treat an early stdin closure as failed delivery rather than an ordinary unused pipe. */
-  requireStdinDelivery?: boolean
-  signal?: AbortSignal
-  stdin?: string
-  timeoutMs?: number
-}
-
-export type ProcessOptions = TransportCommandOptions & {
-  /** Whether the process starts without visible windows on Windows. Defaults to `true`, which also hides the windows of GUI programs. */
-  windowsHide?: boolean
+  requireStdinDelivery?: boolean | undefined
+  signal?: AbortSignal | undefined
+  stdin?: string | undefined
+  timeoutMs?: number | undefined
 }
 
 export type InvocationOptions = Omit<TransportCommandOptions, 'frame' | 'requireStdinDelivery'> & {
   /** Maximum JSON result size, separate from user stdout/stderr. Defaults to 16 million bytes. */
-  maxResultBytes?: number
+  maxResultBytes?: number | undefined
 }
 export type RunInvocationOptions = Omit<InvocationOptions, 'stdin'>

@@ -1,4 +1,4 @@
-import type {InvocationOptions, InvocationResult} from './types.ts'
+import type {InvocationControls, InvocationResult} from './types.ts'
 
 import {RemoteTargetError} from './RemoteTargetError.ts'
 
@@ -13,11 +13,11 @@ export class InvocationTimeoutError extends RemoteTargetError {
 }
 
 export class InvocationDeadline {
-  readonly #options: Pick<InvocationOptions, 'signal' | 'timeoutMs'>
+  readonly #options: InvocationControls
   readonly #owner: object
   readonly #startedAt = performance.now()
 
-  constructor(options: Pick<InvocationOptions, 'signal' | 'timeoutMs'> = {}, owner = {}) {
+  constructor(options: InvocationControls = {}, owner = {}) {
     this.#options = options
     this.#owner = owner
     if (options.timeoutMs !== undefined && (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 0 || options.timeoutMs > 2_147_483_647)) {
@@ -51,7 +51,6 @@ export class InvocationDeadline {
 
   async wait<Value>(promise: Promise<Value>): Promise<Value> {
     // Attach a rejection handler even when the deadline expired immediately after the work was started.
-
     void promise.catch(() => {})
     this.check()
     const signal = this.#options.signal

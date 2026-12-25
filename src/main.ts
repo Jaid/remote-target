@@ -1,4 +1,4 @@
-import type {DiscoveryInfo, ExecResult, InvocationOptions, RemoteTargetAssumptions, RemoteTargetConstructorOptions, RemoteTargetInput, RemoteTargetOptions, RunInput, RunInvocationOptions, RunResult, RuntimeInfo, RuntimeName, SshShell, WindowsSession} from './lib/remoteTarget/types.ts'
+import type {DiscoveryInfo, ExecResult, InvocationControls, InvocationOptions, RemoteTargetAssumptions, RemoteTargetConstructorOptions, RemoteTargetInput, RemoteTargetOptions, RunInput, RunInvocationOptions, RunResult, RuntimeInfo, RuntimeName, SshShell, WindowsSession} from './lib/remoteTarget/types.ts'
 import type {TargetTransport} from './lib/transport/base/TargetTransport.ts'
 
 import {enforceForwardSlashes} from 'forward-slash-path'
@@ -16,19 +16,6 @@ import {LocalTargetTransport} from './lib/transport/LocalTargetTransport.ts'
 import {SshTargetTransport} from './lib/transport/SshTargetTransport.ts'
 
 const supportedRuntimeNames = ['bun', 'node', 'deno'] as const satisfies Array<RuntimeName>
-
-type RunPayload = {
-  error?: unknown
-  exports?: unknown
-  ok: boolean
-  returnValue?: unknown
-}
-type ExecPayload = {
-  error?: unknown
-  ok: boolean
-  result?: unknown
-}
-
 const normalizeRuntimeCandidates = (value: Array<RuntimeName> | undefined) => {
   const candidates = [...new Set(value ?? supportedRuntimeNames)]
   const invalid = candidates.find(candidate => !supportedRuntimeNames.includes(candidate))
@@ -37,7 +24,7 @@ const normalizeRuntimeCandidates = (value: Array<RuntimeName> | undefined) => {
   }
   return candidates.length === 0 ? [...supportedRuntimeNames] : candidates
 }
-const getAssumedBootstrapRuntime = (runtimes: Array<RuntimeInfo>, candidates: Array<RuntimeName>) => candidates.map(name => runtimes.find(runtime => runtime.name === name)).find(runtime => runtime !== undefined)
+const pickRuntime = (runtimes: Array<RuntimeInfo>, candidates: Array<RuntimeName>) => candidates.map(name => runtimes.find(runtime => runtime.name === name)).find(runtime => runtime !== undefined)
 const getExecCommandTimeout = (remaining: number | undefined) => {
   if (remaining === undefined) {
     return
@@ -98,9 +85,9 @@ class RemoteTarget {
 
   readonly options: RemoteTargetOptions
   readonly transport: TargetTransport
-  #discovery?: DiscoveryInfo
-  #initializationPromise?: Promise<this>
-  #runtime?: RuntimeInfo
+  #discovery: DiscoveryInfo | undefined
+  #initializationPromise: Promise<this> | undefined
+  #runtime: RuntimeInfo | undefined
 
   constructor(input: RemoteTargetInput, extraOptions: RemoteTargetConstructorOptions = {}) {
     this.options = optionsSchema.process({
@@ -168,7 +155,7 @@ class RemoteTarget {
           command,
         }
       }
-      const payload = frame.read<ExecPayload>(invocation, `Remote command execution failed on ${this.options.host}.`)
+      const payload = frame.read(invocation, `Remote command execution failed on ${this.options.host}.`)
       if (!isInvocationResult(payload.result)) {
         throw new RemoteTargetError('Invalid exec() result envelope.', invocation)
       }
@@ -203,7 +190,7 @@ class RemoteTarget {
     return this.#runtime
   }
 
-  async init(options: Pick<InvocationOptions, 'signal' | 'timeoutMs'> = {}) {
+  async init(options: InvocationControls = {}) {
     const deadline = new InvocationDeadline(options)
     this.#initializationPromise ??= (async () => {
       try {
@@ -237,7 +224,7 @@ class RemoteTarget {
       stdin: wrapper,
     })
     invocation.duration = deadline.elapsed
-    const payload = frame.read<RunPayload>(invocation, `Remote script execution failed on ${this.options.host}.`)
+    const payload = frame.read(invocation, `Remote script execution failed on ${this.options.host}.`)
     try {
       return {
         ...invocation,
@@ -257,7 +244,7 @@ class RemoteTarget {
     const assumptions = this.options.assumptions
     const assumedShell = assumptions.shell ?? this.transport.getShell()
     const assumedRuntimes = assumptions.runtimes
-    const assumedBootstrapRuntime = assumedRuntimes ? getAssumedBootstrapRuntime(assumedRuntimes, this.options.runtimeCandidates) : undefined
+    const assumedBootstrapRuntime = assumedRuntimes ? pickRuntime(assumedRuntimes, this.options.runtimeCandidates) : undefined
     const sections = {
       os: assumptions.os === undefined,
       runtimes: assumedRuntimes === undefined,
@@ -286,7 +273,7 @@ class RemoteTarget {
       }
     }
     this.#discovery = discovery
-    this.#runtime = this.options.runtimeCandidates.map(name => discovery.runtimes.find(runtime => runtime.name === name)).find(runtime => runtime !== undefined)
+    this.#runtime = pickRuntime(discovery.runtimes, this.options.runtimeCandidates)
     return this
   }
 }
