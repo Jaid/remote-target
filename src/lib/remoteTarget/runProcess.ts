@@ -29,7 +29,10 @@ export async function runProcess(command: Array<string>, options: TransportComma
   const {Buffer} = await import('node:buffer')
   options.signal?.throwIfAborted()
   return new Promise<InvocationResult>((resolve, reject) => {
-    const child = spawn(file, args, {stdio: ['pipe', 'pipe', 'pipe']})
+    const child = spawn(file, args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
     const stdoutChunks: Array<Buffer> = []
     const stderrChunks: Array<Buffer> = []
     const diagnostics: Array<string> = []
