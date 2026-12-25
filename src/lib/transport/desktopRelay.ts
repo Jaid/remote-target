@@ -79,7 +79,6 @@ try {
 // Runs in the SSH session. When that session is non-interactive (session 0) and the same user is logged in on a desktop, it hands the command to a scheduled task with an interactive principal and streams the result back.
 const relayScript = (encodedArgv: string, fallback: string) => String.raw`
 $ProgressPreference = 'SilentlyContinue'
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $self = Get-Process -Id $PID
 $hasDesktop = $false
 if ($IsWindows -and $self.SessionId -eq 0) {
@@ -137,7 +136,7 @@ try {
     }
   }
   $definition = $service.NewTask(0)
-  $definition.Principal.UserId = $identity.Name
+  $definition.Principal.UserId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
   $definition.Principal.LogonType = 3 # TASK_LOGON_INTERACTIVE_TOKEN
   $definition.Principal.RunLevel = 0 # TASK_RUNLEVEL_LUA
   $definition.Settings.DisallowStartIfOnBatteries = $false
