@@ -122,6 +122,11 @@ export type TransportCommandOptions = {
   timeoutMs?: number
 }
 
+export type ProcessOptions = TransportCommandOptions & {
+  /** Whether the process starts without visible windows on Windows. Defaults to `true`, which also hides the windows of GUI programs. */
+  windowsHide?: boolean
+}
+
 export type InvocationOptions = Omit<TransportCommandOptions, 'frame' | 'requireStdinDelivery'> & {
   /** Maximum JSON result size, separate from user stdout/stderr. Defaults to 16 million bytes. */
   maxResultBytes?: number

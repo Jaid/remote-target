@@ -31,6 +31,8 @@ try {
     maxOutputBytes: options.maxOutputBytes,
     stdin: options.stdin,
     timeoutMs: options.timeoutMs,
+    // The runtime already owns a hidden console that the command inherits, so hiding could only affect GUI programs.
+    windowsHide: false,
   })}
   commandOptions.onStdoutChunk = chunk => process.stdout.write(chunk)
   commandOptions.onStderrChunk = chunk => process.stderr.write(chunk)

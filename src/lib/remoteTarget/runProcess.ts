@@ -1,7 +1,7 @@
-import type {InvocationResult, ProcessFailure, TransportCommandOptions} from './types.ts'
+import type {InvocationResult, ProcessFailure, ProcessOptions} from './types.ts'
 
 // All runtime dependencies belong inside this function: the same implementation is embedded in remote wrappers.
-export async function runProcess(command: Array<string>, options: TransportCommandOptions = {}): Promise<InvocationResult> {
+export async function runProcess(command: Array<string>, options: ProcessOptions = {}): Promise<InvocationResult> {
   const startedAt = performance.now()
   options.signal?.throwIfAborted()
   const [file, ...args] = command
@@ -31,7 +31,7 @@ export async function runProcess(command: Array<string>, options: TransportComma
   return new Promise<InvocationResult>((resolve, reject) => {
     const child = spawn(file, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
+      windowsHide: options.windowsHide ?? true,
     })
     const stdoutChunks: Array<Buffer> = []
     const stderrChunks: Array<Buffer> = []

@@ -8,6 +8,7 @@ import fs from 'fs-extra'
 
 import {runProcess} from '#src/lib/remoteTarget/runProcess.ts'
 import {encodeShellCommand, escapePosix} from '#src/lib/transport/encodeShellCommand.ts'
+import {LocalTargetTransport} from '#src/lib/transport/LocalTargetTransport.ts'
 import {SshTargetTransport} from '#src/lib/transport/SshTargetTransport.ts'
 import RemoteTarget from '#src/main.ts'
 
@@ -174,3 +175,18 @@ for (const shell of shells) {
     }
   })
 }
+test.skipIf(process.platform !== 'win32')('runtime-backed exec lets GUI programs show their windows', async () => {
+  const target = new RemoteTarget('fixture', {
+    runtimeCandidates: ['bun'],
+    transport: new LocalTargetTransport,
+  })
+  // STARTUPINFO.wShowWindow is the state Windows gives the first window of a program.
+  const source = `import {dlopen, ptr} from 'bun:ffi'
+const info = new DataView(new ArrayBuffer(104))
+dlopen('kernel32.dll', {GetStartupInfoW: {args: ['ptr']}}).symbols.GetStartupInfoW(ptr(info))
+console.log(info.getUint16(64, true))`
+  const result = await target.exec([process.execPath, '--eval', source])
+  const swHide = 0
+  expect(result.exitCode).toBe(0)
+  expect(Number(result.stdout)).not.toBe(swHide)
+})
