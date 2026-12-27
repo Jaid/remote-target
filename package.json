@@ -25,6 +25,10 @@
     "test:package": "bun run scripts/testPackage.ts",
     "typecheck": "bun check --no-script"
   },
+  "overrides": {
+    "es-toolkit": "1.54.0",
+    "katex": "0.19.4"
+  },
   "dependencies": {
     "escapers": "0.1.0",
     "forward-slash-path": "0.3.0",
