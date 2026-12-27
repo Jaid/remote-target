@@ -12,7 +12,7 @@ It is designed for modern runtimes and modern hosts:
 
 - accepts either a raw function or a script string
 - normalizes TypeScript and TSX/JSX with Babel before execution
-- supports `export default`, named exports and top-level `return`
+- supports `export default`, live named exports and top-level `return`
 - preserves structured values like `Map`, `Set`, `Buffer` and all `Temporal` types across exports and return values
 - injects globals through `serialize-javascript`, including self-contained functions and values like `Map`, `Set`, `Date`, `URL`, `RegExp` and `BigInt`
 - discovers the remote OS, login shell and available runtimes, with optional caller assumptions to skip known work
@@ -59,6 +59,8 @@ const result = await remoteTarget.run(`
   export const arch = os.arch()
 `)
 ```
+
+Type-only imports and re-exports are erased before execution, so type definitions don’t need to be installed on the target. TypeScript enums are available as runtime values. In snippets without imports, exports or an explicit top-level `return`, a final expression becomes the return value.
 
 ### Execute a plain command
 

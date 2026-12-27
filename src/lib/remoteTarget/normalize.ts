@@ -6,27 +6,11 @@ import transformReactJsx from '@babel/plugin-transform-react-jsx'
 import transformTypeScript from '@babel/plugin-transform-typescript'
 
 const largeSourceCompactThreshold = 500_000
-const getExportedName = (node: {
-  name?: string
-  value?: unknown
-}) => {
-  if (typeof node.name === 'string') {
-    return node.name
-  }
-  if (typeof node.value === 'string') {
-    return node.value
-  }
-  throw new Error('Unsupported exported name.')
-}
-const isTopLevelReturnStatement = (path: NodePath) => {
-  return path.isReturnStatement() && !path.getFunctionParent()
-}
-const createExportAssignment = (exportsKey: string, exportedName: string, expression: Parameters<typeof t.assignmentExpression>[2]) => {
-  return t.expressionStatement(t.assignmentExpression('=', t.memberExpression(t.memberExpression(t.identifier('globalThis'), t.stringLiteral(exportsKey), true), t.stringLiteral(exportedName), true), expression))
-}
-const createExportBinding = (exportsKey: string, exportedName: string, expression: Parameters<typeof t.arrowFunctionExpression>[1]) => {
+const getExportedName = (node: t.Identifier | t.StringLiteral) => (t.isIdentifier(node) ? node.name : node.value)
+const globalProperty = (key: string) => t.memberExpression(t.identifier('globalThis'), t.stringLiteral(key), true)
+const createExportBinding = (exportsKey: string, exportedName: string, expression: t.Expression) => {
   return t.expressionStatement(t.callExpression(t.memberExpression(t.identifier('Object'), t.identifier('defineProperty')), [
-    t.memberExpression(t.identifier('globalThis'), t.stringLiteral(exportsKey), true),
+    globalProperty(exportsKey),
     t.stringLiteral(exportedName),
     t.objectExpression([
       t.objectProperty(t.identifier('enumerable'), t.booleanLiteral(true)),
@@ -34,114 +18,96 @@ const createExportBinding = (exportsKey: string, exportedName: string, expressio
     ]),
   ]))
 }
-const createNormalizationPlugin = (options: {
-  exportsKey: string
-  forceReturnValue: boolean
-  returnValueKey: string
-  state: {hasReturnValue: boolean}
-}) => {
-  return (): PluginObject => ({
+const collectStatements = (programPath: NodePath<t.Program>, exportsKey: string) => {
+  const imports: Array<t.ImportDeclaration> = []
+  const body: Array<t.Statement> = []
+  for (const statement of programPath.node.body) {
+    if (t.isImportDeclaration(statement)) {
+      imports.push(statement)
+      continue
+    }
+    if (t.isExportDefaultDeclaration(statement)) {
+      const {declaration} = statement
+      if ((t.isFunctionDeclaration(declaration) || t.isClassDeclaration(declaration)) && declaration.id) {
+        body.push(declaration, createExportBinding(exportsKey, 'default', t.cloneNode(declaration.id)))
+      } else if (t.isExpression(declaration) || t.isFunctionDeclaration(declaration) || t.isClassDeclaration(declaration)) {
+        const target = t.memberExpression(globalProperty(exportsKey), t.identifier('default'))
+        body.push(t.expressionStatement(t.assignmentExpression('=', target, t.toExpression(declaration))))
+      }
+      continue
+    }
+    if (t.isExportAllDeclaration(statement)) {
+      const namespace = t.awaitExpression(t.importExpression(t.cloneNode(statement.source)))
+      body.push(t.expressionStatement(t.callExpression(t.memberExpression(t.identifier('Object'), t.identifier('assign')), [globalProperty(exportsKey), namespace])))
+      continue
+    }
+    if (!t.isExportNamedDeclaration(statement)) {
+      body.push(statement)
+      continue
+    }
+    if (statement.declaration) {
+      body.push(statement.declaration)
+      for (const [name, identifier] of Object.entries(t.getBindingIdentifiers(statement.declaration))) {
+        body.push(createExportBinding(exportsKey, name, t.cloneNode(identifier)))
+      }
+      continue
+    }
+    const namespace = statement.source ? programPath.scope.generateUidIdentifier('remoteTargetModule') : undefined
+    if (namespace && statement.source) {
+      body.push(t.variableDeclaration('const', [t.variableDeclarator(namespace, t.awaitExpression(t.importExpression(t.cloneNode(statement.source))))]))
+    }
+    for (const specifier of statement.specifiers) {
+      const name = getExportedName(specifier.exported)
+      if (t.isExportNamespaceSpecifier(specifier) && namespace) {
+        body.push(createExportBinding(exportsKey, name, t.cloneNode(namespace)))
+      } else if (t.isExportSpecifier(specifier)) {
+        const value = namespace ? t.memberExpression(t.cloneNode(namespace), t.stringLiteral(getExportedName(specifier.local)), true) : t.cloneNode(specifier.local)
+        body.push(createExportBinding(exportsKey, name, value))
+      }
+    }
+  }
+  return {
+    body,
+    imports,
+  }
+}
+
+type RewriteState = Pick<NormalizedRunInput, 'exportsKey' | 'hasReturnValue' | 'returnValueKey'>
+
+const createNormalizationPlugin = (state: RewriteState) => (): PluginObject => {
+  let canReturnExpression = false
+  return {
     name: 'remote-target-normalization',
     visitor: {
-      Program(programPath) {
-        const imports: Array<typeof programPath.node.body[number]> = []
-        const executableBody: Array<typeof programPath.node.body[number]> = []
-        let hasModuleSyntax = false
-        for (const statement of programPath.node.body) {
-          if (t.isImportDeclaration(statement)) {
-            hasModuleSyntax = true
-            imports.push(statement)
-            continue
-          }
-          if (t.isExportDefaultDeclaration(statement)) {
-            hasModuleSyntax = true
-            const declaration = statement.declaration
-            if ((t.isFunctionDeclaration(declaration) || t.isClassDeclaration(declaration)) && declaration.id) {
-              executableBody.push(declaration)
-              executableBody.push(createExportAssignment(options.exportsKey, 'default', t.identifier(declaration.id.name)))
-            } else if (t.isFunctionDeclaration(declaration)) {
-              const expression = t.functionExpression(null, declaration.params, declaration.body, declaration.generator, declaration.async)
-              executableBody.push(createExportAssignment(options.exportsKey, 'default', expression))
-            } else if (t.isClassDeclaration(declaration)) {
-              const expression = t.classExpression(null, declaration.superClass, declaration.body, declaration.decorators ?? [])
-              executableBody.push(createExportAssignment(options.exportsKey, 'default', expression))
-            } else if (t.isExpression(declaration)) {
-              const expression = declaration
-              executableBody.push(createExportAssignment(options.exportsKey, 'default', expression))
-            } else {
-              executableBody.push(declaration)
-            }
-            continue
-          }
-          if (t.isExportAllDeclaration(statement)) {
-            hasModuleSyntax = true
-            const importedNamespace = t.awaitExpression(t.importExpression(t.cloneNode(statement.source)))
-            executableBody.push(t.expressionStatement(t.callExpression(t.memberExpression(t.identifier('Object'), t.identifier('assign')), [t.memberExpression(t.identifier('globalThis'), t.stringLiteral(options.exportsKey), true), importedNamespace])))
-            continue
-          }
-          if (t.isExportNamedDeclaration(statement)) {
-            hasModuleSyntax = true
-            if (statement.declaration) {
-              if (t.isTSInterfaceDeclaration(statement.declaration) || t.isTSTypeAliasDeclaration(statement.declaration) || t.isTSDeclareFunction(statement.declaration)) {
-                continue
-              }
-              executableBody.push(statement.declaration)
-              for (const [name, identifier] of Object.entries(t.getBindingIdentifiers(statement.declaration))) {
-                executableBody.push(createExportBinding(options.exportsKey, name, t.cloneNode(identifier)))
-              }
-              continue
-            }
-            if (statement.source) {
-              const namespaceIdentifier = programPath.scope.generateUidIdentifier('remoteTargetModule')
-              executableBody.push(t.variableDeclaration('const', [t.variableDeclarator(namespaceIdentifier, t.awaitExpression(t.importExpression(t.cloneNode(statement.source))))]))
-              for (const specifier of statement.specifiers) {
-                if (statement.exportKind === 'type') {
-                  continue
-                }
-                if (t.isExportNamespaceSpecifier(specifier)) {
-                  executableBody.push(createExportBinding(options.exportsKey, getExportedName(specifier.exported), t.cloneNode(namespaceIdentifier)))
-                } else if (t.isExportSpecifier(specifier) && specifier.exportKind !== 'type') {
-                  executableBody.push(createExportBinding(options.exportsKey, getExportedName(specifier.exported), t.memberExpression(t.cloneNode(namespaceIdentifier), t.stringLiteral(getExportedName(specifier.local)), true)))
-                }
-              }
-              continue
-            }
-            for (const specifier of statement.specifiers) {
-              if (t.isExportSpecifier(specifier) && statement.exportKind !== 'type' && specifier.exportKind !== 'type') {
-                executableBody.push(createExportBinding(options.exportsKey, getExportedName(specifier.exported), t.cloneNode(specifier.local)))
-              }
-            }
-            continue
-          }
-          executableBody.push(statement)
+      ReturnStatement(path) {
+        if (!path.getFunctionParent()) {
+          state.hasReturnValue = true
         }
-        let hasExplicitReturn = false
-        programPath.traverse({
-          ReturnStatement(returnPath) {
-            if (isTopLevelReturnStatement(returnPath)) {
-              hasExplicitReturn = true
-            }
-          },
-        })
-        options.state.hasReturnValue = options.forceReturnValue || hasExplicitReturn
-        if (!options.state.hasReturnValue && !hasModuleSyntax) {
-          const lastStatement = executableBody.at(-1)
-          if (lastStatement && t.isExpressionStatement(lastStatement)) {
-            executableBody[executableBody.length - 1] = t.returnStatement(lastStatement.expression)
-            options.state.hasReturnValue = true
+      },
+      Program: {
+        enter({node}) {
+          // Type erasure can expose an earlier expression that was not the final statement in the snippet.
+          canReturnExpression = t.isExpressionStatement(node.body.at(-1)) && !node.body.some(statement => t.isImportOrExportDeclaration(statement))
+        },
+        exit(programPath) {
+          // Capture exports after Babel has removed types and lowered runtime declarations such as enums.
+          const {body, imports} = collectStatements(programPath, state.exportsKey)
+          const last = body.at(-1)
+          if (canReturnExpression && !state.hasReturnValue && t.isExpressionStatement(last)) {
+            body[body.length - 1] = t.returnStatement(last.expression)
+            state.hasReturnValue = true
           }
-        }
-        const asyncBody = t.blockStatement(executableBody)
-        const invocation = t.awaitExpression(t.callExpression(t.arrowFunctionExpression([], asyncBody, true), []))
-        const invocationStatement = options.state.hasReturnValue ? t.expressionStatement(t.assignmentExpression('=', t.memberExpression(t.identifier('globalThis'), t.stringLiteral(options.returnValueKey), true), invocation)) : t.expressionStatement(invocation)
-        programPath.node.body = [
-          ...imports,
-          t.expressionStatement(t.assignmentExpression('=', t.memberExpression(t.identifier('globalThis'), t.stringLiteral(options.exportsKey), true), t.objectExpression([]))),
-          invocationStatement,
-        ]
+          const invocation = t.awaitExpression(t.callExpression(t.arrowFunctionExpression([], t.blockStatement(body), true), []))
+          const result = globalProperty(state.returnValueKey)
+          programPath.node.body = [
+            ...imports,
+            t.expressionStatement(t.assignmentExpression('=', globalProperty(state.exportsKey), t.objectExpression([]))),
+            t.expressionStatement(state.hasReturnValue ? t.assignmentExpression('=', result, invocation) : invocation),
+          ]
+        },
       },
     },
-  })
+  }
 }
 
 export const normalizeRunInput = async (input: RunInput): Promise<NormalizedRunInput> => {
@@ -158,24 +124,22 @@ const ${jsxFactoryName} = (type, props, ...children) => {
 }`
   const source = typeof input === 'function' ? `return await (${inputCode})()` : inputCode
   const rewrittenSource = `${jsxPrelude}\n${source}`
-  const rewriteState = {hasReturnValue: false}
+  const rewriteState = {
+    exportsKey,
+    hasReturnValue: false,
+    returnValueKey,
+  }
   const transformed = await transformAsync(rewrittenSource, {
     babelrc: false,
     compact: Buffer.byteLength(rewrittenSource, 'utf8') > largeSourceCompactThreshold ? true : undefined,
     configFile: false,
     filename: 'remote-target-input.tsx',
     parserOpts: {
-      allowAwaitOutsideFunction: true,
       allowReturnOutsideFunction: true,
-      plugins: ['decorators-legacy', 'jsx', 'typescript'],
+      plugins: ['decorators', 'jsx', 'typescript'],
     },
     plugins: [
-      createNormalizationPlugin({
-        exportsKey,
-        forceReturnValue: typeof input === 'function',
-        returnValueKey,
-        state: rewriteState,
-      }),
+      createNormalizationPlugin(rewriteState),
       [
         transformTypeScript,
         {
@@ -200,10 +164,8 @@ const ${jsxFactoryName} = (type, props, ...children) => {
     throw new Error('Babel did not return transformed code.')
   }
   return {
-    exportsKey,
-    hasReturnValue: rewriteState.hasReturnValue,
+    ...rewriteState,
     inputCode,
     normalizedCode: transformed.code,
-    returnValueKey,
   }
 }

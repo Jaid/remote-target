@@ -1,4 +1,5 @@
 import {expect, test} from 'bun:test'
+import {sep} from 'node:path'
 
 import {normalizeRunInput} from '#src/lib/remoteTarget/normalize.ts'
 import RemoteTarget, {RemoteTargetError} from '#src/main.ts'
@@ -55,10 +56,11 @@ test('run compiles TSX without React and without colliding with user bindings', 
   })
 })
 test('only the actual final expression becomes an implicit return value', async () => {
-  const withExpression = await normalizeRunInput('const base = 40\nbase + 2')
-  expect(withExpression.hasReturnValue).toBe(true)
-  const withDeclaration = await normalizeRunInput('1\nconst later = 2')
-  expect(withDeclaration.hasReturnValue).toBe(false)
+  const result = await RemoteTarget.run('local', 'function answer() { return 42 }\nanswer()')
+  expect(result.returnValue).toBe(42)
+  for (const source of ['1; const later = 2', '1; type Later = number', 'import type {X} from "./types-only.ts"; 1']) {
+    expect((await normalizeRunInput(source)).hasReturnValue).toBe(false)
+  }
 })
 test('top-level returns terminate execution and keep earlier exports', async () => {
   const result = await RemoteTarget.run('local', `
@@ -69,9 +71,22 @@ test('top-level returns terminate execution and keep earlier exports', async () 
   expect(result.exports).toEqual({value: 4})
   expect(result.returnValue).toBe(4)
 })
-test('named exports preserve their final live value', async () => {
-  const result = await RemoteTarget.run('local', 'export let value = 1\nvalue = 2')
-  expect(result.exports).toEqual({value: 2})
+test('TypeScript exports retain live values but never load type-only modules', async () => {
+  const result = await RemoteTarget.run('local', `
+    export type {Settings} from './types-only.ts'
+    export {type Input} from './types-only.ts'
+    export type * from './types-only.ts'
+    export declare const ambient: string
+    export {sep as separator, type ParsedPath} from 'node:path'
+    export enum State {ready = 'ready'}
+    export let value: State | undefined
+    value = State.ready
+  `)
+  expect(result.exports).toEqual({
+    separator: sep,
+    State: {ready: 'ready'},
+    value: 'ready',
+  })
 })
 test('globals keep their structure', async () => {
   const result = await RemoteTarget.run('local', `
