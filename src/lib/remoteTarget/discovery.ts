@@ -8,7 +8,7 @@ import {runProcess} from './runProcess.ts'
 
 type DiscoverySections = Record<'os' | 'runtimes' | 'shell', boolean>
 
-// Embedded remotely; all runtime dependencies and helper state remain inside this function.
+// The target executes this function from its source text, so it cannot close over local helpers.
 async function collectDiscovery(timeoutMs: number, run: typeof runProcess, runtimeNames: Array<RuntimeName>, sections: DiscoverySections): Promise<Omit<DiscoveryInfo, 'bootstrapRuntime'>> {
   const fs = await import('node:fs')
   const path = await import('node:path')

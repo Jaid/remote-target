@@ -5,7 +5,7 @@ import {TargetTransport} from './base/TargetTransport.ts'
 import {validateCommand} from './validateCommand.ts'
 
 export type ContainerTransportOptions = {
-  /** The transport does not own the lifecycle of the named container. */
+  /** Supply the ID or name of a running container. The transport does not manage its lifecycle. */
   container: string
   /** local Docker executable or argv prefix, for example ['docker', '--context', 'nas'] */
   dockerCommand?: ReadonlyArray<string> | string | undefined
@@ -16,7 +16,7 @@ export type ContainerTransportOptions = {
 }
 
 /**
- * Executes through the local Docker CLI, honoring its current context and environment.
+ * The local Docker CLI uses its current context and environment.
  * Timeouts and cancellation terminate the CLI, not necessarily the process inside the container.
  */
 export class ContainerTransport extends TargetTransport {

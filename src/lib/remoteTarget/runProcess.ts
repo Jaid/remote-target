@@ -1,7 +1,7 @@
 import type {InvocationResult, ProcessFailure, TransportCommandOptions} from './types.ts'
 
 type ProcessOptions = TransportCommandOptions & {
-  /** Whether the process starts without visible windows on Windows. Defaults to `true`, which also hides the windows of GUI programs. */
+  /** On Windows, the default (`true`) hides GUI windows as well as consoles. */
   windowsHide?: boolean | undefined
 }
 
@@ -187,7 +187,7 @@ export async function runProcess(command: Array<string>, options: ProcessOptions
           data = data.subarray(start + marker.length)
           continue
         }
-        // Retain only a possible marker prefix, not an arbitrary trailing output buffer.
+        // Holding back more than a possible marker prefix would delay short writes until the next chunk.
         let retained = Math.min(marker.length - 1, data.length)
         while (retained > 0 && !data.subarray(data.length - retained).equals(marker.subarray(0, retained))) {
           retained -= 1

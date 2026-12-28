@@ -1,5 +1,5 @@
 const taskPath = String.raw`\remote-target`
-// Runs inside the desktop session as a scheduled task. It owns the actual child process and mirrors its streams into files the relay tails.
+// The scheduled task owns the child process in the desktop session and mirrors its streams into files the relay tails.
 const desktopScript = String.raw`
 $ErrorActionPreference = 'Stop'
 # The headless console starts with the OEM code page; children inherit this one instead, matching the SSH session.
@@ -76,7 +76,7 @@ try {
   }
 }
 `
-// Runs in the SSH session. When that session is non-interactive (session 0) and the same user is logged in on a desktop, it hands the command to a scheduled task with an interactive principal and streams the result back.
+// The SSH relay hands commands from session 0 to a scheduled task only when the same user has an interactive desktop.
 const relayScript = (encodedArgv: string, fallback: string) => String.raw`
 $ProgressPreference = 'SilentlyContinue'
 $self = Get-Process -Id $PID
@@ -203,9 +203,7 @@ exit $code
 const encodeArgv = (command: Array<string>) => command.map(argument => Buffer.from(argument).toBase64()).join(',')
 
 /**
- * Builds PowerShell source that runs `command` in the interactive desktop session of the SSH user when the SSH session itself is not interactive.
- * @param command the argv to run
- * @param fallback PowerShell statements that run the command directly and exit, used when no desktop session is available
+ * The fallback must exit after running the command directly. Otherwise the relay would run it a second time.
  */
 export const buildDesktopRelay = (command: Array<string>, fallback: string) => {
   return `$desktopScript = @'\n${desktopScript.trim()}\n'@\n${relayScript(encodeArgv(command), fallback)}`

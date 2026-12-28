@@ -105,7 +105,7 @@ export type NormalizedRunInput = {
 }
 
 export type TransportCommandOptions = InvocationControls & {
-  /** Structured stdout framing used by RemoteTarget discovery/run/exec. Custom transports must honor this contract when these high-level APIs are used. */
+  /** Custom transports must strip this frame from stdout and report it separately during discovery, run() and runtime-backed exec(). */
   frame?: {
     marker: string
     maxBytes: number
@@ -121,7 +121,7 @@ export type TransportCommandOptions = InvocationControls & {
 }
 
 export type InvocationOptions = Omit<TransportCommandOptions, 'frame' | 'requireStdinDelivery'> & {
-  /** Maximum JSON result size, separate from user stdout/stderr. Defaults to 16 million bytes. */
+  /** The JSON frame has its own limit of 16 000 000 bytes by default, independent of maxOutputBytes. */
   maxResultBytes?: number | undefined
 }
 export type RunInvocationOptions = Omit<InvocationOptions, 'stdin'>

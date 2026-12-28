@@ -202,10 +202,16 @@ Run `bun run test:container` for the focused unit and real-container suites. Set
 Pass a `TargetTransport` instance through `transport` to replace the built-in local/OpenSSH transport. The instance can inherit directly from the abstract base or from `LocalTargetTransport`, `SshTargetTransport` or `ContainerTransport`.
 
 ```ts
+import type {TransportCommandOptions} from 'remote-target'
 import RemoteTarget, {LocalTargetTransport} from 'remote-target'
 
 class InstrumentedLocalTransport extends LocalTargetTransport {
-  // Override built-in behavior when needed.
+  calls = 0
+
+  override runShellNeutralCommand(command: Array<string>, options?: TransportCommandOptions) {
+    this.calls += 1
+    return super.runShellNeutralCommand(command, options)
+  }
 }
 
 const transport = new InstrumentedLocalTransport
@@ -215,27 +221,9 @@ const target = new RemoteTarget('custom-target', {
 })
 ```
 
-Fully independent transports implement `runShellCommand()` and `runShellNeutralCommand()`. Custom implementations can use the protected `createChunkEmitter(command, options)` helper so transport-level listeners and per-call callbacks receive the same chunks.
+Fully independent transports implement `runShellCommand()` and `runShellNeutralCommand()`. Call the protected `this.createChunkEmitter(command, options)` once per invocation and pass each captured chunk to its `stdout` or `stderr` method. This gives transport listeners and per-call callbacks the same bytes. If your runner already accepts `TransportCommandOptions`, pass the emitter’s `options` instead of dispatching the chunks yourself.
 
-For `RemoteTarget.run()` and runtime-backed `exec()`, a fully independent transport must also honor `options.frame`: detect and remove the marked result frame from stdout, call its `onFrame`/`onError` callbacks and keep those frame bytes out of returned/user-visible stdout. The built-in transports already do this. A subclass that replaces the built-in low-level execution path must preserve the same contract.
-
-```ts
-import type {InvocationResult, TransportCommandOptions} from 'remote-target'
-import {TargetTransport} from 'remote-target'
-
-class MyTransport extends TargetTransport {
-  async runShellCommand(command: string, options: TransportCommandOptions = {}): Promise<InvocationResult> {
-    const chunks = this.createChunkEmitter(command, options)
-    // Feed actual incoming bytes to chunks.stdout(...) / chunks.stderr(...).
-    throw new Error('implementation omitted')
-  }
-
-  async runShellNeutralCommand(command: Array<string>, options: TransportCommandOptions = {}): Promise<InvocationResult> {
-    const chunks = this.createChunkEmitter(command, options)
-    throw new Error('implementation omitted')
-  }
-}
-```
+During discovery, `run()` and runtime-backed `exec()`, honor `options.frame` when present. Strip the marked result from stdout before returning or emitting any bytes from that frame. Pass its JSON to `onFrame` or report framing failures through `onError`. The built-in transports already do this. Subclasses that replace the low-level execution path must preserve this contract.
 
 Transport instances expose `stdout` and `stderr` events. Each event includes the incoming `Uint8Array` chunk, a stable `invocationId` for that transport call and the logical command associated with it. `on()` returns an unsubscribe function; `off()` removes a listener explicitly.
 
@@ -329,7 +317,6 @@ The `target.transport.runShellNeutralCommand(argv, options)` interface remains a
 const target = new RemoteTarget('container', {runtimeCandidates: ['bun']})
 await target.init()
 const runtime = target.getRuntime()
-// This example selects Bun and sends a self-contained program through stdin.
 const invocation = await target.transport.runShellNeutralCommand([runtime.file, '-'], {
   stdin: 'process.stdout.write(Buffer.from("hello").toString("base64"))',
   timeoutMs: 10_000,
