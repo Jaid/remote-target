@@ -30,22 +30,22 @@
     "katex": "0.19.4"
   },
   "dependencies": {
-    "escapers": "0.1.0",
     "forward-slash-path": "0.3.0",
     "make-argv": "0.1.0",
     "optis": "0.3.0",
     "serialize-javascript": "7.1.6",
-    "tinyhand": "0.2.0",
     "@babel/core": "8.1.9",
     "@babel/plugin-transform-react-jsx": "8.1.5",
     "@babel/plugin-transform-typescript": "8.1.8"
   },
   "devDependencies": {
     "bundil": "0.1.0",
+    "escapers": "0.1.0",
     "eslint": "10.17.0",
     "eslint-config-jaid": "40.0.0",
     "fs-extra": "11.4.1",
     "make-ssh-keys": "1.0.1",
+    "tinyhand": "0.2.0",
     "tsconfig-jaid-bun": "16.0.0",
     "typescript": "npm:typescript-classic@6.0.4",
     "@types/bun": "1.5.0",

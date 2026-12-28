@@ -338,3 +338,7 @@ Select `runtimeCandidates: ['bun']` for the command form above. Node and Deno re
 - timeout and cancellation cleanup first request termination, then escalate after 500 ms and bound stream cleanup. This can add up to roughly one second after a deadline. Killing an SSH client does not guarantee remote process-tree cleanup; commands that survive connection teardown require target-specific cleanup.
 - the SSH matrix integration tests require Docker and SSH. Test keys are generated with `make-ssh-keys`. `REMOTE_TARGET_SKIP_INTEGRATION=1` skips the matrix before probing Docker. The matrix isolates SSH configuration and host-key storage, bounds child processes and removes only its own containers, image tags and temporary files.
 - `bun run test:package` builds the package, installs the resulting tarball into an empty project and checks it with Bun, Node and the type checker.
+
+## Development
+
+Run `bun install --frozen-lockfile` with development dependencies when working from source. Bundil inlines `escapers` and `tinyhand` so the published package doesn’t pass their exact `es-toolkit` pins on to consumers. Dependency overrides apply only to the project that declares them.

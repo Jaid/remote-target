@@ -39,13 +39,24 @@ run(['bun', 'add', '--linker', 'isolated', path.join(folder, `${packageMetadata.
 // The minified build renames the functions that get embedded into remote programs, which the source tests cannot cover.
 const smoke = `
 import assert from 'node:assert/strict'
-import RemoteTarget, {ContainerTransport, LocalTargetTransport} from 'remote-target'
+import RemoteTarget, {ContainerTransport, LocalTargetTransport, SshTargetTransport} from 'remote-target'
 
 const run = await RemoteTarget.run('local', 'return {map: new Map([[1, new Set([2])]]), time: Temporal.Instant.fromEpochMilliseconds(1)}')
 assert.deepEqual(run.returnValue.map, new Map([[1, new Set([2])]]))
 assert.equal(run.returnValue.time.epochMilliseconds, 1)
 
 const transport = new LocalTargetTransport
+class ShellLoopback extends SshTargetTransport {
+  runSsh(command, options) {
+    return transport.runShellCommand(command, options)
+  }
+}
+const shell = new ShellLoopback({host: 'fixture', sshShell: process.platform === 'win32' ? 'powershell' : 'posix', windowsSession: 'ssh'})
+const argument = "one argument with 'quotes'"
+const echoed = await shell.runShellNeutralCommand([process.execPath, '--eval', 'process.stdout.write(process.argv.at(-1))', argument], {timeoutMs: 30_000})
+assert.equal(echoed.exitCode, 0, echoed.stderr)
+assert.equal(echoed.stdout, argument)
+
 const loopback = new RemoteTarget('loopback', {transport, runtimeCandidates: ['bun']})
 await loopback.init()
 const streamed = []
