@@ -1,4 +1,5 @@
 import type {TargetTransport} from '../transport/base/TargetTransport.ts'
+import type tinyhand from 'tinyhand'
 
 export type SshShell = 'cmd' | 'fish' | 'posix' | 'powershell'
 
@@ -92,7 +93,7 @@ export type RemoteTargetOptions = {
 
 export type RemoteTargetConstructorOptions = Omit<Partial<RemoteTargetOptions>, 'host'>
 export type RemoteTargetInputOptions = {host: string} & Partial<RemoteTargetOptions>
-export type RemoteTargetInput = RemoteTargetInputOptions | string
+export type RemoteTargetInput = tinyhand.Wrap<'host', RemoteTargetInputOptions>
 export type RunInput = (() => unknown) | string
 
 export type NormalizedRunInput = {

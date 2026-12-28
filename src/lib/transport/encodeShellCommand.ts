@@ -33,9 +33,9 @@ export type EncodeShellCommandOptions = {
 export const encodeShellCommand = (command: Array<string>, shell: SshShell, options: EncodeShellCommandOptions = {}) => {
   if (shell === 'posix' || shell === 'fish') {
     const escape = shell === 'fish' ? escapeFish : escapePosix
-    return `exec ${command.map(argument => escape(argument)).join(' ')}`
+    return escape`exec ${command}`
   }
-  const direct = `& ${command.map(argument => escapePowershell(argument)).join(' ')}; exit $LASTEXITCODE`
+  const direct = escapePowershell`& ${command}; exit $LASTEXITCODE`
   const powershell = `$ErrorActionPreference = 'Stop'; if ($PSVersionTable.PSVersion -lt [version]'7.3') { throw 'PowerShell 7.3 or newer is required for native argv preservation.' }; $PSNativeCommandArgumentPassing = 'Standard'; [Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); ${options.desktopSession ? buildDesktopRelay(command, direct) : direct}`
   if (shell === 'powershell') {
     return powershell
