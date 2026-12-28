@@ -117,6 +117,14 @@ test('globals keep their structure', async () => {
   })
   expect(result.returnValue).toBe(10n)
 })
+test('invalid commands fail before discovery or execution', async () => {
+  const transport = new RecordingLocalTransport
+  const target = new RemoteTarget('fixture', {transport})
+  for (const command of [[], [''], ['tool', 'before\0after']]) {
+    await expect(target.exec(command)).rejects.toBeInstanceOf(TypeError)
+  }
+  expect(transport.commands).toEqual([])
+})
 test('exec preserves argv boundaries', async () => {
   const result = await RemoteTarget.exec('local', [process.execPath, '--eval', 'console.log(JSON.stringify(Bun.argv.slice(1)))', 'hello world', 'two'])
   expect(result.exitCode).toBe(0)

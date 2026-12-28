@@ -87,7 +87,7 @@ export type RemoteTargetOptions = {
   strictHostKeyChecking?: 'accept-new' | 'yes' | undefined
   transport?: TargetTransport | undefined
   user?: string | undefined
-  /** Where commands run on Windows SSH targets. `desktop` hands them to the SSH user's interactive desktop session if there is one, `ssh` keeps them in the non-interactive SSH session. Defaults to `desktop`. */
+  /** On Windows, `desktop` (the default) uses the SSH user’s interactive session when available. Choose `ssh` to keep commands in the non-interactive SSH session. */
   windowsSession?: WindowsSession | undefined
 }
 
@@ -104,7 +104,7 @@ export type NormalizedRunInput = {
   returnValueKey: string
 }
 
-export type TransportCommandOptions = {
+export type TransportCommandOptions = InvocationControls & {
   /** Structured stdout framing used by RemoteTarget discovery/run/exec. Custom transports must honor this contract when these high-level APIs are used. */
   frame?: {
     marker: string
@@ -117,9 +117,7 @@ export type TransportCommandOptions = {
   onStdoutChunk?: ((chunk: Uint8Array) => void) | undefined
   /** Treat an early stdin closure as failed delivery rather than an ordinary unused pipe. */
   requireStdinDelivery?: boolean | undefined
-  signal?: AbortSignal | undefined
   stdin?: string | undefined
-  timeoutMs?: number | undefined
 }
 
 export type InvocationOptions = Omit<TransportCommandOptions, 'frame' | 'requireStdinDelivery'> & {

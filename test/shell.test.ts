@@ -7,7 +7,7 @@ import * as path from 'forward-slash-path'
 import fs from 'fs-extra'
 
 import {runProcess} from '#src/lib/remoteTarget/runProcess.ts'
-import {encodeShellCommand, escapePosix} from '#src/lib/transport/encodeShellCommand.ts'
+import {encodeShellCommand} from '#src/lib/transport/encodeShellCommand.ts'
 import RemoteTarget, {LocalTargetTransport, SshTargetTransport} from '#src/main.ts'
 
 class ShellTransport extends SshTargetTransport {
@@ -53,12 +53,10 @@ test('SSH destinations cannot become options and host-key paths retain spaces', 
   expect(args).toContain('GlobalKnownHostsFile=none')
   expect(args.indexOf('StrictHostKeyChecking=yes')).toBeLessThan(args.indexOf('StrictHostKeyChecking=accept-new'))
 })
-test('shell encoding rejects NUL and an empty executable', () => {
-  expect(escapePosix`tool ${['a b', '', "can't"]}`).toBe("tool 'a b' '' 'can'\"'\"'t'")
-  for (const shell of ['posix', 'fish', 'powershell', 'cmd'] as const) {
-    expect(() => encodeShellCommand(['echo', '\0'], shell)).toThrow('NUL')
-    expect(() => encodeShellCommand([''], shell)).toThrow('empty command')
-  }
+test('SSH rejects invalid commands without probing the shell', async () => {
+  const transport = new SshTargetTransport({host: 'fixture'})
+  await expect(transport.runShellNeutralCommand(['echo', '\0'])).rejects.toThrow('NUL')
+  await expect(transport.runShellNeutralCommand([''])).rejects.toThrow('empty command')
 })
 test('desktop session relay fits through cmd.exe', () => {
   const command = ['bun', '--eval', 'console.log(Bun.argv)', 'a b', '', '"quoted" & | < > ^ %PATH%']

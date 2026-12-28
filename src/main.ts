@@ -14,13 +14,15 @@ import {deserializeTransportValue} from './lib/remoteTarget/serialize.ts'
 import {buildExecWrapper, buildRunWrapper} from './lib/remoteTarget/wrappers.ts'
 import {LocalTargetTransport} from './lib/transport/LocalTargetTransport.ts'
 import {SshTargetTransport} from './lib/transport/SshTargetTransport.ts'
+import {validateCommand} from './lib/transport/validateCommand.ts'
 
 const supportedRuntimeNames = ['bun', 'node', 'deno'] as const satisfies Array<RuntimeName>
 const normalizeRuntimeCandidates = (value: Array<RuntimeName> | undefined) => {
   const candidates = [...new Set(value ?? supportedRuntimeNames)]
-  const invalid = candidates.find(candidate => !supportedRuntimeNames.includes(candidate))
-  if (invalid) {
-    throw new Error(`Unsupported runtime candidate: ${invalid}`)
+  for (const candidate of candidates) {
+    if (!supportedRuntimeNames.includes(candidate)) {
+      throw new Error(`Unsupported runtime candidate: ${candidate}`)
+    }
   }
   return candidates.length === 0 ? [...supportedRuntimeNames] : candidates
 }
@@ -53,9 +55,6 @@ const optionsSchema = optis({
     },
     knownHostsFile: (value: string | undefined) => {
       return value ? enforceForwardSlashes(value) : undefined
-    },
-    port: (value: number | string | undefined) => {
-      return value === undefined ? undefined : Number(value)
     },
     runtimeCandidates: normalizeRuntimeCandidates,
     user: (value: string | undefined) => value?.trim() || undefined,
@@ -97,34 +96,20 @@ class RemoteTarget {
     if (this.options.host.length === 0) {
       throw new Error('Expected a non-empty host.')
     }
-    if (!Number.isSafeInteger(this.options.initializationTimeoutMs) || this.options.initializationTimeoutMs < 1) {
-      throw new RangeError('initializationTimeoutMs must be a positive safe integer.')
+    if (!Number.isSafeInteger(this.options.initializationTimeoutMs) || this.options.initializationTimeoutMs < 1 || this.options.initializationTimeoutMs > InvocationDeadline.maxTimeoutMs) {
+      throw new RangeError(`initializationTimeoutMs must be an integer between 1 and ${InvocationDeadline.maxTimeoutMs}.`)
     }
     this.transport = this.options.transport ?? (this.options.host === 'local' ? new LocalTargetTransport : new SshTargetTransport(this.options))
   }
 
   async exec(command: Array<string>, invocationOptions: InvocationOptions = {}): Promise<ExecResult> {
-    if (!command[0]) {
-      throw new TypeError('Cannot execute an empty command.')
-    }
+    validateCommand(command)
     const deadlineOwner = {}
     try {
       const deadline = new InvocationDeadline(invocationOptions, deadlineOwner)
-      if (this.options.host === 'local') {
-        const result = await this.transport.runShellNeutralCommand(command, {
-          ...invocationOptions,
-          ...deadline.options(),
-        })
-        return {
-          ...result,
-          command,
-          duration: deadline.elapsed,
-        }
-      }
-      const frame = new ResultFrame(invocationOptions.maxResultBytes)
-      await deadline.wait(this.init())
-      const runtime = this.#discovery?.bootstrapRuntime
-      if (!runtime) {
+      const frame = this.options.host === 'local' ? undefined : new ResultFrame(invocationOptions.maxResultBytes)
+      const runtime = frame ? (await deadline.wait(this.init())).getDiscovery().bootstrapRuntime : undefined
+      if (!frame || !runtime) {
         const result = await this.transport.runShellNeutralCommand(command, {
           ...invocationOptions,
           ...deadline.options(),
@@ -139,16 +124,7 @@ class RemoteTarget {
         ...invocationOptions,
         timeoutMs: getExecCommandTimeout(deadline.remaining()),
       })
-      const invocation = await this.transport.runShellNeutralCommand(getRuntimeCommand(runtime), {
-        ...deadline.options(),
-        frame: frame.options(),
-        maxOutputBytes: invocationOptions.maxOutputBytes,
-        onStderrChunk: invocationOptions.onStderrChunk,
-        onStdoutChunk: invocationOptions.onStdoutChunk,
-        requireStdinDelivery: true,
-        stdin: wrapper,
-      })
-      invocation.duration = deadline.elapsed
+      const invocation = await this.runProgram(runtime, wrapper, frame, deadline, invocationOptions)
       if (invocation.exitCode === 124) {
         return {
           ...invocation,
@@ -192,14 +168,10 @@ class RemoteTarget {
 
   async init(options: InvocationControls = {}) {
     const deadline = new InvocationDeadline(options)
-    this.#initializationPromise ??= (async () => {
-      try {
-        return await this.initialize()
-      } catch (error) {
-        this.#initializationPromise = undefined
-        throw error
-      }
-    })()
+    this.#initializationPromise ??= this.initialize().catch((error: unknown) => {
+      this.#initializationPromise = undefined
+      throw error
+    })
     return deadline.wait(this.#initializationPromise)
   }
 
@@ -214,16 +186,7 @@ class RemoteTarget {
     }
     const normalized = await deadline.wait(normalizeRunInput(input))
     const wrapper = buildRunWrapper(normalized.normalizedCode, this.options.globals, frame.marker, normalized.exportsKey, normalized.returnValueKey, runtime.name)
-    const invocation = await this.transport.runShellNeutralCommand(getRuntimeCommand(runtime), {
-      ...deadline.options(),
-      frame: frame.options(),
-      maxOutputBytes: invocationOptions.maxOutputBytes,
-      onStderrChunk: invocationOptions.onStderrChunk,
-      onStdoutChunk: invocationOptions.onStdoutChunk,
-      requireStdinDelivery: true,
-      stdin: wrapper,
-    })
-    invocation.duration = deadline.elapsed
+    const invocation = await this.runProgram(runtime, wrapper, frame, deadline, invocationOptions)
     const payload = frame.read(invocation, `Remote script execution failed on ${this.options.host}.`)
     try {
       return {
@@ -240,41 +203,55 @@ class RemoteTarget {
   }
 
   private async initialize() {
-    const deadline = new InvocationDeadline({timeoutMs: this.options.initializationTimeoutMs})
-    const assumptions = this.options.assumptions
-    const assumedShell = assumptions.shell ?? this.transport.getShell()
-    const assumedRuntimes = assumptions.runtimes
-    const assumedBootstrapRuntime = assumedRuntimes ? pickRuntime(assumedRuntimes, this.options.runtimeCandidates) : undefined
-    const sections = {
-      os: assumptions.os === undefined,
-      runtimes: assumedRuntimes === undefined,
-      shell: assumedShell === undefined,
-    }
-    let discovery: DiscoveryInfo
-    if (!sections.os && !sections.runtimes && !sections.shell) {
-      discovery = {
-        bootstrapRuntime: assumedBootstrapRuntime,
-        os: assumptions.os!,
-        runtimes: assumedRuntimes!,
-        shell: assumedShell!,
+    const {assumptions, initializationTimeoutMs, runtimeCandidates} = this.options
+    const {os, runtimes, shell = this.transport.getShell()} = assumptions
+    const bootstrapRuntime = runtimes && pickRuntime(runtimes, runtimeCandidates)
+    if (os && runtimes && shell) {
+      this.#discovery = {
+        bootstrapRuntime,
+        os,
+        runtimes,
+        shell,
       }
     } else {
-      let discovered: DiscoveryInfo
-      if (assumedRuntimes !== undefined) {
-        discovered = assumedBootstrapRuntime ? await deadline.wait(discoverTarget(this.transport, assumedBootstrapRuntime, this.options.runtimeCandidates, deadline, sections)) : await deadline.wait(discoverWithoutRuntime(this.transport, deadline, sections))
-      } else {
-        discovered = await deadline.wait(probeBootstrapRuntime(this.transport, this.options.runtimeCandidates, deadline, sections)) ?? await deadline.wait(discoverWithoutRuntime(this.transport, deadline, sections))
+      const deadline = new InvocationDeadline({timeoutMs: initializationTimeoutMs})
+      const sections = {
+        os: !os,
+        runtimes: !runtimes,
+        shell: !shell,
       }
-      discovery = {
-        bootstrapRuntime: assumedBootstrapRuntime ?? discovered.bootstrapRuntime,
-        os: assumptions.os ?? discovered.os,
-        runtimes: assumedRuntimes ?? discovered.runtimes,
-        shell: assumedShell ?? discovered.shell,
+      let discovered: DiscoveryInfo | undefined
+      if (bootstrapRuntime) {
+        discovered = await deadline.wait(discoverTarget(this.transport, bootstrapRuntime, runtimeCandidates, deadline, sections))
+      } else if (!runtimes) {
+        discovered = await deadline.wait(probeBootstrapRuntime(this.transport, runtimeCandidates, deadline, sections))
+      }
+      discovered ??= await deadline.wait(discoverWithoutRuntime(this.transport, deadline, sections))
+      this.#discovery = {
+        bootstrapRuntime: bootstrapRuntime ?? discovered.bootstrapRuntime,
+        os: os ?? discovered.os,
+        runtimes: runtimes ?? discovered.runtimes,
+        shell: shell ?? discovered.shell,
       }
     }
-    this.#discovery = discovery
-    this.#runtime = pickRuntime(discovery.runtimes, this.options.runtimeCandidates)
+    this.#runtime = pickRuntime(this.#discovery.runtimes, runtimeCandidates)
     return this
+  }
+
+  private async runProgram(runtime: RuntimeInfo, stdin: string, frame: ResultFrame, deadline: InvocationDeadline, options: RunInvocationOptions) {
+    const invocation = await this.transport.runShellNeutralCommand(getRuntimeCommand(runtime), {
+      ...deadline.options(),
+      frame: frame.options(),
+      maxOutputBytes: options.maxOutputBytes,
+      onStderrChunk: options.onStderrChunk,
+      onStdoutChunk: options.onStdoutChunk,
+      requireStdinDelivery: true,
+      stdin,
+    })
+    return {
+      ...invocation,
+      duration: deadline.elapsed,
+    }
   }
 }
 

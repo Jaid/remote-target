@@ -168,8 +168,7 @@ export function deserializeTransportValue(value: unknown): unknown {
     if (data !== null && typeof data !== 'string') {
       throw new TypeError('Malformed date transport payload.')
     }
-    // Date itself is the transported type here.
-    // eslint-disable-next-line unicorn/prefer-temporal
+    // eslint-disable-next-line unicorn/prefer-temporal -- Preserve the original Date type.
     return new Date(data === null ? Number.NaN : data)
   }
   if (type === 'temporal') {

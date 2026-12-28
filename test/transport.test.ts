@@ -32,9 +32,8 @@ test('chunk events and invocation callbacks receive the output of independent tr
   expect(events.map(event => event.stream)).toEqual(['stdout', 'stderr', 'stderr'])
   expect(events[2]?.invocationId).not.toBe(events[0].invocationId)
 })
-test('runtime-backed exec forwards the output of the command without its protocol', async () => {
-  class DerivedTransport extends LocalTargetTransport {}
-  const transport = new DerivedTransport
+test('only user output reaches listeners and callbacks for runtime-backed calls', async () => {
+  const transport = new LocalTargetTransport
   const target = new RemoteTarget('fixture', {
     runtimeCandidates: ['bun'],
     transport,
@@ -44,7 +43,14 @@ test('runtime-backed exec forwards the output of the command without its protoco
   const callbackChunks: Array<Uint8Array> = []
   transport.on('stdout', event => events.push(event))
   transport.on('stderr', event => events.push(event))
-  const result = await target.exec([process.execPath, '--eval', 'process.stdout.write("out"); process.stderr.write("err")'], {onStdoutChunk: chunk => callbackChunks.push(chunk)})
+  const capture = (chunk: Uint8Array) => callbackChunks.push(chunk)
+  await target.run('return 42', {
+    maxOutputBytes: 100,
+    onStdoutChunk: capture,
+  })
+  expect(events).toEqual([])
+  expect(callbackChunks).toEqual([])
+  const result = await target.exec([process.execPath, '--eval', 'process.stdout.write("out"); process.stderr.write("err")'], {onStdoutChunk: capture})
   expect(result.stdout).toBe('out')
   expect(result.stderr).toBe('err')
   expect(Buffer.concat(callbackChunks).toString()).toBe('out')

@@ -2,22 +2,17 @@ import type {InvocationResult, TransportCommandOptions} from '../remoteTarget/ty
 
 import {runProcess} from '../remoteTarget/runProcess.ts'
 import {TargetTransport} from './base/TargetTransport.ts'
+import {validateCommand} from './validateCommand.ts'
 
 export type ContainerTransportOptions = {
-  /** ID or name of an existing, running container. The transport does not own its lifecycle. */
+  /** The transport does not own the lifecycle of the named container. */
   container: string
-  /** Local Docker executable or argv prefix, for example ['docker', '--context', 'nas']. */
+  /** local Docker executable or argv prefix, for example ['docker', '--context', 'nas'] */
   dockerCommand?: ReadonlyArray<string> | string | undefined
-  /** Interpreter prefix for runShellCommand() only. Defaults to ['sh', '-c'] inside the container. */
+  /** Only runShellCommand() uses this prefix. It defaults to ['sh', '-c'] inside the container. */
   shellCommand?: ReadonlyArray<string> | undefined
-  /** Container username or UID, optionally followed by :group or :gid. */
+  /** container username or UID, optionally followed by :group or :gid */
   user?: string | undefined
-}
-
-const validateCommand = (command: ReadonlyArray<string>) => {
-  if (!command[0] || command.some(argument => argument.includes('\0'))) {
-    throw new TypeError('Expected a non-empty command without NUL arguments.')
-  }
 }
 
 /**

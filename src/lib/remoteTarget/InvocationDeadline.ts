@@ -13,6 +13,8 @@ export class InvocationTimeoutError extends RemoteTargetError {
 }
 
 export class InvocationDeadline {
+  static readonly maxTimeoutMs = 2_147_483_647
+
   readonly #options: InvocationControls
   readonly #owner: object
   readonly #startedAt = performance.now()
@@ -20,8 +22,8 @@ export class InvocationDeadline {
   constructor(options: InvocationControls = {}, owner = {}) {
     this.#options = options
     this.#owner = owner
-    if (options.timeoutMs !== undefined && (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 0 || options.timeoutMs > 2_147_483_647)) {
-      throw new RangeError('timeoutMs must be an integer between 0 and 2147483647.')
+    if (options.timeoutMs !== undefined && (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 0 || options.timeoutMs > InvocationDeadline.maxTimeoutMs)) {
+      throw new RangeError(`timeoutMs must be an integer between 0 and ${InvocationDeadline.maxTimeoutMs}.`)
     }
     this.check()
   }
@@ -50,10 +52,13 @@ export class InvocationDeadline {
   }
 
   async wait<Value>(promise: Promise<Value>): Promise<Value> {
+    const {signal, timeoutMs} = this.#options
+    if (!signal && timeoutMs === undefined) {
+      return promise
+    }
     // Attach a rejection handler even when the deadline expired immediately after the work was started.
     void promise.catch(() => {})
     this.check()
-    const signal = this.#options.signal
     let timer: ReturnType<typeof setTimeout> | undefined
     let abort: (() => void) | undefined
     try {
@@ -65,9 +70,6 @@ export class InvocationDeadline {
           const remaining = this.remaining()
           if (remaining !== undefined) {
             timer = setTimeout(() => reject(this.#timeoutError()), remaining)
-          }
-          if (signal?.aborted) {
-            abort()
           }
         }),
       ])

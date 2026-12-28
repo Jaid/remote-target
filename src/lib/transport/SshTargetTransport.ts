@@ -7,6 +7,7 @@ import {RemoteTargetError} from '../remoteTarget/RemoteTargetError.ts'
 import {runProcess} from '../remoteTarget/runProcess.ts'
 import {TargetTransport} from './base/TargetTransport.ts'
 import {encodeShellCommand} from './encodeShellCommand.ts'
+import {validateCommand} from './validateCommand.ts'
 
 export type SshTargetTransportOptions = Pick<RemoteTargetOptions, 'host' | 'keyFile' | 'knownHostsFile' | 'port' | 'sshConfigFile' | 'sshOptions' | 'sshShell' | 'strictHostKeyChecking' | 'user' | 'windowsSession'>
 
@@ -70,9 +71,7 @@ export class SshTargetTransport extends TargetTransport {
   }
 
   override async runShellNeutralCommand(command: Array<string>, options: TransportCommandOptions = {}): Promise<InvocationResult> {
-    if (!command[0] || command.some(argument => argument.includes('\0'))) {
-      throw new TypeError('Expected a non-empty command without NUL arguments.')
-    }
+    validateCommand(command)
     const deadline = new InvocationDeadline(options)
     const shell = this.#shell ?? await deadline.wait(this.resolveShell())
     const source = encodeShellCommand(command, shell, {desktopSession: this.windowsSession === 'desktop'})
@@ -117,16 +116,13 @@ export class SshTargetTransport extends TargetTransport {
   }
 
   private resolveShell() {
-    this.#shellPromise ??= (async () => {
-      try {
-        const shell = await this.detectShell()
-        this.#shell = shell
-        return shell
-      } catch (error) {
-        this.#shellPromise = undefined
-        throw error
-      }
-    })()
+    this.#shellPromise ??= this.detectShell().then(shell => {
+      this.#shell = shell
+      return shell
+    }, (error: unknown) => {
+      this.#shellPromise = undefined
+      throw error
+    })
     return this.#shellPromise
   }
 }

@@ -6,7 +6,6 @@ import {RemoteTargetError} from './RemoteTargetError.ts'
 import {ResultFrame} from './ResultFrame.ts'
 import {runProcess} from './runProcess.ts'
 
-/** The sections that still have to be discovered. */
 type DiscoverySections = Record<'os' | 'runtimes' | 'shell', boolean>
 
 // Embedded remotely; all runtime dependencies and helper state remain inside this function.
@@ -16,7 +15,6 @@ async function collectDiscovery(timeoutMs: number, run: typeof runProcess, runti
   const os = await import('node:os')
   const {default: process} = await import('node:process')
   const deadline = performance.now() + timeoutMs
-  // These helpers must remain inside the function embedded on the target.
   // eslint-disable-next-line unicorn/consistent-function-scoping
   const normalizePath = (value: string) => value.replaceAll('\\', '/')
   const runtimes: Array<RuntimeInfo> = []

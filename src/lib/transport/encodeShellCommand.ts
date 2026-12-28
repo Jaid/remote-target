@@ -6,7 +6,7 @@ import createEscaper, {escapePowershell} from 'escapers'
 
 import {buildDesktopRelay} from './desktopRelay.ts'
 
-export const escapePosix = createEscaper(value => `'${value.replaceAll("'", "'\"'\"'")}'`, items => items.join(' '))
+const escapePosix = createEscaper(value => `'${value.replaceAll("'", "'\"'\"'")}'`, items => items.join(' '))
 const escapeFishCodePoint = (value: string) => {
   const codePoint = value.codePointAt(0)
   if (codePoint === undefined) {
@@ -20,26 +20,17 @@ const escapeFishCodePoint = (value: string) => {
   }
   return String.raw`\U${codePoint.toString(16).padStart(8, '0')}`
 }
-// Fish accepts unquoted escape sequences as one word. Encoding every code point avoids quote/backslash interactions across OpenSSH's command hop.
-export const escapeFish = createEscaper(value => {
-  if (value.includes('\0')) {
-    throw new TypeError('Fish arguments cannot contain NUL.')
-  }
+// Fish accepts unquoted escape sequences as one word. Encoding every code point avoids quote/backslash interactions across OpenSSH’s command hop.
+const escapeFish = createEscaper(value => {
   return value.length === 0 ? "''" : Array.from(value, escapeFishCodePoint).join('')
 }, items => items.join(' '))
 
 export type EncodeShellCommandOptions = {
-  /** On Windows, run the command in the SSH user's interactive desktop session if the SSH session itself is not interactive. */
+  /** On Windows, run the command in the SSH user’s interactive desktop session if the SSH session itself is not interactive. */
   desktopSession?: boolean
 }
 
 export const encodeShellCommand = (command: Array<string>, shell: SshShell, options: EncodeShellCommandOptions = {}) => {
-  if (!command[0]) {
-    throw new Error('Cannot run an empty command.')
-  }
-  if (command.some(argument => argument.includes('\0'))) {
-    throw new TypeError('Shell arguments cannot contain NUL.')
-  }
   if (shell === 'posix' || shell === 'fish') {
     const escape = shell === 'fish' ? escapeFish : escapePosix
     return `exec ${command.map(argument => escape(argument)).join(' ')}`
@@ -51,7 +42,7 @@ export const encodeShellCommand = (command: Array<string>, shell: SshShell, opti
   }
   // Only fixed ASCII syntax and base64 cross cmd.exe; argv are interpreted by modern PowerShell.
   if (options.desktopSession) {
-    // The relay does not fit cmd.exe's 8191-character command line as UTF-16 base64, so it travels gzipped instead.
+    // The relay does not fit cmd.exe’s 8191-character command line as UTF-16 base64, so it travels gzipped instead.
     const compressed = gzipSync(powershell, {level: 9}).toBase64()
     return `pwsh.exe -NoLogo -NoProfile -NonInteractive -Command Invoke-Expression ([IO.StreamReader]::new([IO.Compression.GZipStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String('${compressed}')), [IO.Compression.CompressionMode]::Decompress)).ReadToEnd())`
   }

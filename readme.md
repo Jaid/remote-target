@@ -274,7 +274,7 @@ const target = new RemoteTarget('container', {
 })
 ```
 
-Command encoding uses `escapers`: custom `createEscaper` adapters for POSIX and fish syntax, and the built-in PowerShell escaper for PowerShell literals. Runtime-backed execution sends the actual command argv inside the generated program. The no-runtime fallback uses the same shell-specific encoder. Arguments containing NUL are rejected; stdin text can contain NUL.
+Command encoding uses `escapers`: custom `createEscaper` adapters for POSIX and fish syntax, and the built-in PowerShell escaper for PowerShell literals. Runtime-backed execution sends the actual command argv inside the generated program. The no-runtime fallback uses the same shell-specific encoder. `exec()` rejects empty executables and arguments containing NUL before discovery. Stdin text can contain NUL.
 
 `knownHostsFile` also disables system-wide host-key files for that invocation. `sshConfigFile` selects an SSH configuration file, which is useful for isolated tests. `sshOptions` accepts additional trusted OpenSSH `-o` settings. These advanced options appear before the defaults and can override them, so they should come from application configuration rather than untrusted command input. Key paths and known-hosts paths can contain spaces.
 
@@ -317,7 +317,7 @@ try {
 }
 ```
 
-Invocation results retain `duration`, `exitCode`, `stdout`, `stderr` and `system.pid`. Process-control failures additionally expose `failure`, such as `timeout`, `output-limit`, `spawn`, `stdin`, `stream` or `protocol`, and a native `errorCode` when available. Error frames are decoded even when the process failed, preserving useful remote causes alongside partial output and transport diagnostics.
+Invocation results retain `duration`, `exitCode`, `stdout`, `stderr` and `system.pid`. Process-control failures additionally expose `failure`, such as `timeout`, `output-limit`, `signal`, `spawn`, `stdin`, `stream` or `protocol`, and a native `errorCode` when available. Error frames are decoded even when the process failed, preserving useful remote causes alongside partial output and transport diagnostics.
 
 A call’s `timeoutMs` covers waiting for initialization, normalization and execution. Already-aborted signals are rejected before discovery starts. Initialization is shared and has its own `initializationTimeoutMs` bound, defaulting to `30_000`; canceling one invocation stops that waiter without canceling initialization needed by another. Failed initialization can be retried. `init({signal, timeoutMs})` supports the same independent waiting behavior. Synchronous transformation work cannot be preempted inside the caller’s event loop, but an expired deadline prevents a subsequent execution process from starting.
 
@@ -348,6 +348,6 @@ Select `runtimeCandidates: ['bun']` for the command form above. Node and Deno re
 - globals are embedded as JavaScript source, not as installed dependencies. Imported module namespace objects and closure-dependent functions are not portable. Built-in `node:` imports work inside snippets; installed-package and relative-file resolution is runtime-dependent. Node snippets currently use a `data:` module and do not provide a filesystem resolution base.
 - raw function input is serialized with `Function.prototype.toString()` and must be self-contained. Script strings support import syntax but do not capture caller closures either. Pass caller values through explicit `globals` injection.
 - SSH uses batch mode, a 10-second connection timeout and `StrictHostKeyChecking=accept-new` by default. Pre-provision a known-hosts file and set `strictHostKeyChecking: 'yes'` when first-use trust is unsuitable.
-- timeout and cancellation cleanup first request termination, then escalate after 500 ms and bound stream cleanup. This can add up to roughly one second after a deadline. Killing an SSH client does not guarantee remote process-tree cleanup; commands that survive connection teardown require target-specific cleanup.
+- timeout and cancellation cleanup first request termination, then escalate after 500 ms and bound stream cleanup. This can add up to roughly one second after a deadline. Killing an SSH client does not guarantee remote process-tree cleanup; commands that survive connection teardown require target-specific cleanup.
 - the SSH matrix integration tests require Docker and SSH. Test keys are generated with `make-ssh-keys`. `REMOTE_TARGET_SKIP_INTEGRATION=1` skips the matrix before probing Docker. The matrix isolates SSH configuration and host-key storage, bounds child processes and removes only its own containers, image tags and temporary files.
 - `bun run test:package` builds the package, installs the resulting tarball into an empty project and checks it with Bun, Node and the type checker.

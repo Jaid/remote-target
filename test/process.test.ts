@@ -117,6 +117,11 @@ test('cancellation retains its original reason and cleans up the process', async
     clearTimeout(timer)
   }
 })
+test.skipIf(process.platform === 'win32')('termination by signal is distinct from an ordinary nonzero exit', async () => {
+  const result = await runProcess(node, {stdin: 'process.kill(process.pid, "SIGTERM")'})
+  expect(result.exitCode).not.toBe(0)
+  expect(result.failure).toBe('signal')
+})
 test.skipIf(process.platform === 'win32')('SIGTERM-resistant children are escalated and reaped', async () => {
   const result = await runProcess(node, {
     stdin: 'process.on("SIGTERM", () => {}); console.log("ready"); setInterval(() => {}, 1000)',

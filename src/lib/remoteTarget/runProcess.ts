@@ -60,7 +60,6 @@ export async function runProcess(command: Array<string>, options: ProcessOptions
     const later = (callback: () => void, delay: number) => {
       const timer = setTimeout(callback, delay)
       timers.add(timer)
-      return timer
     }
     const finish = (code: number | null) => {
       if (settled) {
@@ -123,7 +122,7 @@ export async function runProcess(command: Array<string>, options: ProcessOptions
       terminate(1)
     }
     function capture(target: Array<Buffer>, chunk: Buffer, onChunk?: (chunk: Uint8Array) => void) {
-      if (settled) {
+      if (settled || chunk.length === 0) {
         return
       }
       const remaining = options.maxOutputBytes === undefined ? chunk.length : Math.max(0, options.maxOutputBytes - outputBytes)
@@ -215,7 +214,10 @@ export async function runProcess(command: Array<string>, options: ProcessOptions
     child.stdout.on('data', captureStdout)
     child.stderr.on('data', (chunk: Buffer) => capture(stderrChunks, chunk, options.onStderrChunk))
     child.once('close', code => finish(code))
-    child.once('exit', () => {
+    child.once('exit', (_code, signal) => {
+      if (signal) {
+        failure ??= 'signal'
+      }
       // Descendants can inherit output pipes after the immediate child exits.
       later(() => {
         if (!settled) {
