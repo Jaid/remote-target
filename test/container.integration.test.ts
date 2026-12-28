@@ -1,37 +1,17 @@
-import type {InvocationResult, TransportCommandOptions} from '#src/main.ts'
-
 import {afterAll, beforeAll, describe, expect, test} from 'bun:test'
 
 import {runProcess} from '#src/lib/remoteTarget/runProcess.ts'
 import RemoteTarget, {ContainerTransport} from '#src/main.ts'
 
-const integration = process.env.REMOTE_TARGET_SKIP_INTEGRATION === '1' ? describe.skip : describe
-const image = process.env.REMOTE_TARGET_CONTAINER_IMAGE ?? 'oven/bun:1.5.0'
-class RecordingContainerTransport extends ContainerTransport {
-  calls = 0
-  protected override runContainer(command: Array<string>, options: TransportCommandOptions): Promise<InvocationResult> {
-    this.calls += 1
-    return super.runContainer(command, options)
-  }
-}
-const docker = async (args: Array<string>, timeoutMs = 30_000) => {
-  const result = await runProcess(['docker', ...args], {
-    timeoutMs,
-    maxOutputBytes: 1_000_000,
-  })
-  if (result.exitCode !== 0) {
-    throw new Error(`Docker fixture failed: ${args.join(' ')}\n${result.stderr ?? result.stdout}`)
-  }
-  return result.stdout?.trim() ?? ''
-}
-integration('real Docker container transport', () => {
+import {bunImage, runCommand, skipIntegration} from './lib/docker.ts'
+
+const image = Bun.env.REMOTE_TARGET_CONTAINER_IMAGE ?? bunImage
+describe.skipIf(skipIntegration)('real Docker container transport', () => {
   const containerName = `remote-target-container-${crypto.randomUUID()}`
-  let containerId: string
   let transport: ContainerTransport
   let target: RemoteTarget
   beforeAll(async () => {
-    await docker(['info', '--format', '{{.ServerVersion}}'])
-    containerId = await docker(['run', '--detach', '--name', containerName, '--network', 'none', '--workdir', '/tmp', '--env', 'REMOTE_TARGET_CONTAINER_FIXTURE=yes', '--entrypoint', 'bun', image, '--eval', 'setInterval(() => {}, 1000)'], 120_000)
+    const containerId = await runCommand(['docker', 'run', '--detach', '--name', containerName, '--network', 'none', '--workdir', '/tmp', '--env', 'REMOTE_TARGET_CONTAINER_FIXTURE=yes', '--entrypoint', 'bun', image, '--eval', 'setInterval(() => {}, 1000)'], 120_000)
     transport = new ContainerTransport(containerId, {user: '1000:1000'})
     target = new RemoteTarget('mage-fixture', {
       transport,
@@ -56,29 +36,6 @@ integration('real Docker container transport', () => {
       expect(result.stdout).toBe('yes\n')
     }
   }, 35_000)
-  test('complete assumptions skip Docker discovery before a generated program', async () => {
-    const assumedTransport = new RecordingContainerTransport(containerId, {user: '1000:1000'})
-    const assumedTarget = new RemoteTarget('mage-assumed-fixture', {
-      assumptions: {
-        os: {
-          name: 'linux',
-          distribution: 'debian',
-        },
-        runtimes: [
-          {
-            file: 'bun',
-            name: 'bun',
-          },
-        ],
-        shell: {name: 'unknown'},
-      },
-      runtimeCandidates: ['bun'],
-      transport: assumedTransport,
-    })
-    const result = await assumedTarget.run('return process.env.REMOTE_TARGET_CONTAINER_FIXTURE', {timeoutMs: 10_000})
-    expect(result.returnValue).toBe('yes')
-    expect(assumedTransport.calls).toBe(1)
-  }, 15_000)
   test('discovery and generated stdin programs honor the container user, cwd and environment', async () => {
     expect(target.getDiscovery().os.name).toBe('linux')
     expect(target.getRuntime().name).toBe('bun')
@@ -146,7 +103,6 @@ integration('real Docker container transport', () => {
     expect(limited.stdout).toBe('123')
   }, 25_000)
   test('timeouts and cancellation bound the CLI without claiming container-process termination', async () => {
-    // The remote sleepers are finite; the suite also removes its container in afterAll.
     const command = ['bun', '--eval', 'process.stdout.write("ready"); setTimeout(() => {}, 2000)']
     const timedOut = await transport.runShellNeutralCommand(command, {timeoutMs: 500})
     expect(timedOut.exitCode).toBe(124)

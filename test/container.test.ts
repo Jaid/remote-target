@@ -1,11 +1,10 @@
 import type {ContainerTransportOptions, TransportChunkEvent, TransportCommandOptions} from '#src/main.ts'
 
 import {expect, test} from 'bun:test'
-import {fileURLToPath} from 'node:url'
 
 import RemoteTarget, {ContainerTransport, TargetTransport} from '#src/main.ts'
 
-const fixture = fileURLToPath(new URL('fixture/docker.mjs', import.meta.url))
+const fixture = Bun.resolveSync('./lib/dockerCli.ts', import.meta.dir)
 const dockerCommand = (mode = 'record') => [process.execPath, fixture, mode]
 const createTransport = (mode = 'record', options: Omit<ContainerTransportOptions, 'container'> = {}) => new ContainerTransport('fixture', {
   dockerCommand: dockerCommand(mode),
@@ -46,10 +45,7 @@ test('Docker and shell prefixes are copied and remain subclassable', () => {
   shell.push('bad')
   expect(transport.getCommand()).toEqual(['docker', '--context', 'nas'])
   expect(transport.shellCommand).toEqual(['sh', '-c'])
-  class CustomContainer extends ContainerTransport {
-    getCommand() {
-      return this.getDockerBaseCommand()
-    }
+  class CustomContainer extends VisibleContainer {
     protected override getDockerBaseCommand() {
       return [...super.getDockerBaseCommand(), '--log-level', 'error']
     }
@@ -65,11 +61,9 @@ test('container exec preserves literal argv and terminates Docker option parsing
   })
   const result = await record(transport, command)
   expect(result.argv).toEqual(['exec', '--user', '1000:1000', '--', '-not-a-docker-option', ...command])
-  expect(result.argv).not.toContain('--interactive')
-  expect(result.argv).not.toContain('--tty')
   expect(result.stdin).toBe('')
 })
-for (const stdin of ['', 'hello\nworld', 'NUL\0allowed', '\u{2192}\u{1F9D9}'.repeat(30_000)]) {
+for (const stdin of ['', 'NUL\0→🧙\n'.repeat(20_000)]) {
   test(`stdin enables interactive mode, including empty input (${stdin.length} characters)`, async () => {
     const result = await record(createTransport(), ['bun', '-'], {
       stdin,

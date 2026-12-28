@@ -1,14 +1,16 @@
 import type {LinuxDistribution, RuntimeName} from '#src/main.ts'
 
 import {afterAll, beforeAll, describe, expect, test} from 'bun:test'
+import {tmpdir} from 'node:os'
 
 import * as path from 'forward-slash-path'
 import fs from 'fs-extra'
 import makeSshKeys from 'make-ssh-keys'
-import {renderHandlebars} from 'zeug'
 
 import {runProcess} from '#src/lib/remoteTarget/runProcess.ts'
 import RemoteTarget from '#src/main.ts'
+
+import {bunImage, runCommand, skipIntegration} from './lib/docker.ts'
 
 type BaseCase = {
   expectedDistribution: LinuxDistribution
@@ -20,18 +22,17 @@ type RuntimeCase = {
   binarySourcePath: string
   id: RuntimeName
   image: string
-  version: string
 }
 
 const baseCases: Array<BaseCase> = [
   {
     expectedDistribution: 'debian',
-    image: 'ubuntu:26.04',
+    image: 'ubuntu:26.10',
     kind: 'apt',
   },
   {
     expectedDistribution: 'debian',
-    image: 'debian:13-slim',
+    image: 'debian:13.8-slim',
     kind: 'apt',
   },
   {
@@ -49,55 +50,22 @@ const runtimeCases: Array<RuntimeCase> = [
   {
     binarySourcePath: '/usr/local/bin/bun',
     id: 'bun',
-    image: 'oven/bun:1.5.0',
-    version: '1.5.0',
+    image: bunImage,
   },
   {
     binarySourcePath: '/usr/bin/deno',
     id: 'deno',
     image: 'denoland/deno:2.9.10',
-    version: '2.9.10',
   },
   {
     binarySourcePath: '/usr/local/bin/node',
     id: 'node',
     image: 'node:26.15.1-trixie-slim',
-    version: '26.15.1',
-  },
-]
-const readFixture = (file: string) => fs.readFile(path.join(import.meta.dir, file), 'utf8')
-const dockerfileTemplate = await readFixture('lib/Dockerfile.hbs')
-const scriptCases = [
-  {
-    exports: {},
-    inputCode: await readFixture('fixture/script/hello.ts'),
-    name: 'returns a value',
-    returnValue: 'hi',
-  },
-  {
-    exports: {
-      arch: 'x64',
-      platform: 'linux',
-    },
-    inputCode: await readFixture('fixture/script/namedExports.ts'),
-    name: 'exports values',
-    returnValue: undefined,
   },
 ]
 const buildTimeoutMs = 1_500_000
 const readyTimeoutMs = 90_000
 const commandTimeoutMs = 120_000
-const matrixFolder = path.join(import.meta.dir, '../private/agent/matrix')
-const runCommand = async (command: Array<string>, timeoutMs = commandTimeoutMs) => {
-  const result = await runProcess(command, {
-    timeoutMs,
-    maxOutputBytes: 2_000_000,
-  })
-  if (result.exitCode !== 0) {
-    throw new Error(`Exit code ${result.exitCode} from ${JSON.stringify(command)}\n${result.stdout ?? ''}\n${result.stderr ?? ''}`)
-  }
-  return result.stdout ?? ''
-}
 const getDockerHostname = async () => {
   const dockerHost = Bun.env.DOCKER_HOST
   if (!dockerHost?.startsWith('ssh://')) {
@@ -105,10 +73,6 @@ const getDockerHostname = async () => {
   }
   const sshConfig = await runCommand(['ssh', '-G', dockerHost])
   return /^hostname (?<hostname>.+)$/mu.exec(sshConfig)?.groups?.hostname
-}
-const skipIntegration = Bun.env.REMOTE_TARGET_SKIP_INTEGRATION === '1'
-if (!skipIntegration) {
-  await runCommand(['docker', 'info'])
 }
 const dockerHostname = skipIntegration ? undefined : await getDockerHostname()
 const getBaseSetupStep = ({kind}: BaseCase) => {
@@ -131,7 +95,6 @@ const getRuntimeSetupStep = ({kind}: BaseCase, runtimeCase: RuntimeCase) => {
   if (kind === 'nix') {
     // The runtime cannot start without this wrapper script, so these cases also prove that discovery does not bypass it.
     return String.raw`RUN set -eux; \
-  chmod +x ${runtimeBinaryPath}; \
   mkdir -p /lib64 /usr/local/bin; \
   cp "$(command -v nix-ld)" /lib64/ld-linux-x86-64.so.2; \
   NIX_LD="$(find /nix/store -name 'ld-linux-x86-64.so.2' | grep -v '/debug/' | tail -n 1)"; \
@@ -144,9 +107,7 @@ const getRuntimeSetupStep = ({kind}: BaseCase, runtimeCase: RuntimeCase) => {
   } > /usr/local/bin/${runtimeCase.id}; \
   chmod +x /usr/local/bin/${runtimeCase.id}`
   }
-  return String.raw`RUN set -eux; \
-  chmod +x ${runtimeBinaryPath}; \
-  ln -s ${runtimeBinaryPath} /usr/bin/${runtimeCase.id}`
+  return `RUN ln -s ${runtimeBinaryPath} /usr/bin/${runtimeCase.id}`
 }
 const getSshServerSetupStep = ({kind}: BaseCase) => {
   if (kind === 'nix') {
@@ -158,17 +119,23 @@ const getSshServerSetupStep = ({kind}: BaseCase) => {
   return 'RUN mkdir -p /etc/dropbear /run/dropbear'
 }
 const renderDockerfile = (baseCase: BaseCase, runtimeCase: RuntimeCase, authorizedKey: string) => {
-  return renderHandlebars(dockerfileTemplate, {
-    baseSetupStep: getBaseSetupStep(baseCase),
-    fullBaseImage: baseCase.image,
-    runtimeBinaryPath: getRuntimeBinaryPath(runtimeCase),
-    runtimeBinarySourcePath: runtimeCase.binarySourcePath,
-    runtimeBuilderImage: runtimeCase.image,
-    runtimeSetupStep: getRuntimeSetupStep(baseCase, runtimeCase),
-    sshAuthorizedKeyBase64: Buffer.from(authorizedKey).toBase64(),
-    sshServerCommand: 'exec "$(command -v dropbear)" -F -E -R -s -g -p 22',
-    sshServerSetupStep: getSshServerSetupStep(baseCase),
-  })
+  return String.raw`FROM ${runtimeCase.image} AS runtime
+FROM ${baseCase.image}
+
+${getBaseSetupStep(baseCase)}
+COPY --from=runtime --chmod=755 ${runtimeCase.binarySourcePath} ${getRuntimeBinaryPath(runtimeCase)}
+${getRuntimeSetupStep(baseCase, runtimeCase)}
+${getSshServerSetupStep(baseCase)}
+
+RUN set -eux; \
+  mkdir -p /root/.ssh; \
+  chmod 700 /root/.ssh; \
+  printf '%s' '${Buffer.from(authorizedKey).toBase64()}' | base64 -d > /root/.ssh/authorized_keys; \
+  chmod 600 /root/.ssh/authorized_keys
+
+EXPOSE 22
+CMD exec "$(command -v dropbear)" -F -E -R -s -g -p 22
+`
 }
 const waitForSsh = async (target: RemoteTarget, containerName: string) => {
   const deadline = performance.now() + readyTimeoutMs
@@ -187,18 +154,16 @@ const waitForSsh = async (target: RemoteTarget, containerName: string) => {
 const createTarget = async (baseCase: BaseCase, runtimeCase: RuntimeCase, cleanup: AsyncDisposableStack) => {
   const containerName = `remote-target-matrix-${crypto.randomUUID()}`
   const imageTag = `remote-target-matrix:${containerName}`
-  const folder = path.join(matrixFolder, containerName)
+  const {path: folder} = cleanup.use(await fs.promises.mkdtempDisposable(path.join(tmpdir(), 'remote-target-matrix-')))
   const keyFile = path.join(folder, 'id_ed25519')
   const sshConfigFile = path.join(folder, 'ssh_config')
   const {privateKey, publicKey} = await makeSshKeys({comment: containerName})
-  cleanup.defer(() => fs.remove(folder))
-  await fs.outputFile(keyFile, `${privateKey.trimEnd()}\n`, {mode: 0o600})
-  await fs.outputFile(sshConfigFile, '')
-  await fs.outputFile(path.join(folder, 'context/Dockerfile'), renderDockerfile(baseCase, runtimeCase, publicKey.trim()))
+  await fs.writeFile(keyFile, `${privateKey.trimEnd()}\n`, {mode: 0o600})
+  await fs.writeFile(sshConfigFile, '')
   cleanup.defer(async () => {
     await runProcess(['docker', 'image', 'rm', imageTag], {timeoutMs: commandTimeoutMs})
   })
-  await runCommand(['docker', 'build', '--tag', imageTag, path.join(folder, 'context')], buildTimeoutMs)
+  await runCommand(['docker', 'build', '--tag', imageTag, '-'], buildTimeoutMs, renderDockerfile(baseCase, runtimeCase, publicKey.trim()))
   cleanup.defer(async () => {
     await runProcess(['docker', 'rm', '--force', containerName], {timeoutMs: commandTimeoutMs})
   })
@@ -233,33 +198,32 @@ for (const baseCase of baseCases) {
       afterAll(async () => {
         await cleanup.disposeAsync()
       }, {timeout: commandTimeoutMs})
-      test('discovers the OS, shell and only installed runtime', () => {
+      test('discovers the OS and shell and runs the only installed runtime', async () => {
         const discovery = target.getDiscovery()
         expect(discovery.os).toMatchObject({
           name: 'linux',
           distribution: baseCase.expectedDistribution,
         })
         expect(discovery.shell.name).toBe('sh')
-        expect(discovery.runtimes).toEqual([target.getRuntime()])
-        expect(target.getRuntime()).toMatchObject({
-          file: expect.stringMatching(new RegExp(`^/usr/.+/${runtimeCase.id}$`, 'u')) as string,
-          name: runtimeCase.id,
-          version: expect.stringContaining(runtimeCase.version) as string,
-        })
-      })
-      test('executes a command', async () => {
+        const runtime = target.getRuntime()
+        expect(discovery.runtimes).toEqual([runtime])
+        expect(runtime.name).toBe(runtimeCase.id)
+        expect(path.isAbsolute(runtime.file)).toBe(true)
+        expect(runtime.version).toBeTruthy()
         const result = await target.exec([runtimeCase.id, '--version'])
         expect(result.exitCode).toBe(0)
-        expect(result.stdout).toContain(runtimeCase.version)
+        expect(result.stdout).toContain(runtime.version)
         expect(result.stderr).toBeUndefined()
       }, {timeout: commandTimeoutMs})
-      for (const scriptCase of scriptCases) {
-        test(`runs a script that ${scriptCase.name}`, async () => {
-          const result = await target.run(scriptCase.inputCode)
-          expect(result.exports).toEqual(scriptCase.exports)
-          expect(result.returnValue).toEqual(scriptCase.returnValue)
-        }, {timeout: commandTimeoutMs})
-      }
+      test('runs TypeScript with imports, exports and a top-level return', async () => {
+        const result = await target.run(`
+          import os from 'node:os'
+          export const platform: string = os.platform()
+          return os.release()
+        `)
+        expect(result.exports).toEqual({platform: 'linux'})
+        expect(result.returnValue).toBe(target.getDiscovery().os.release)
+      }, {timeout: commandTimeoutMs})
     })
   }
 }

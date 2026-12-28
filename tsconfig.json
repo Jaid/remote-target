@@ -5,8 +5,5 @@
     "exactOptionalPropertyTypes": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true
-  },
-  "exclude": [
-    "test/fixture/script/hello.ts"
-  ]
+  }
 }
