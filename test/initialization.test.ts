@@ -8,25 +8,16 @@ import RemoteTarget, {RemoteTargetError} from '#src/main.ts'
 
 import {RecordingLocalTransport, StaticTransport} from './lib/transports.ts'
 
-class DelayedTransport extends RecordingLocalTransport {
-  failures = 0
+class PausedTransport extends RecordingLocalTransport {
+  attempts = 0
+  readonly firstCall = Promise.withResolvers<void>()
+
   override async runShellNeutralCommand(command: Array<string>, options?: TransportCommandOptions) {
-    if (this.commands.length === 0) {
-      await Bun.sleep(150)
-    }
-    if (this.failures > 0) {
-      this.failures -= 1
-      throw new Error('transient transport failure')
+    this.attempts += 1
+    if (this.attempts === 1) {
+      await this.firstCall.promise
     }
     return super.runShellNeutralCommand(command, options)
-  }
-}
-const createDelayed = () => {
-  const transport = new DelayedTransport
-  const target = new RemoteTarget('fixture', {transport})
-  return {
-    target,
-    transport,
   }
 }
 const bunRuntime: RuntimeInfo = {
@@ -52,7 +43,7 @@ test('runtimeCandidates constrain bootstrap probing and discovered runtimes', as
   expect(target.getRuntime().name).toBe('node')
   expect(path.isAbsolute(target.getRuntime().file)).toBe(true)
 })
-test('assumed bootstrap runtime follows runtimeCandidates order', async () => {
+test('assumed bootstrap runtime follows candidate order and preserves the assumed OS', async () => {
   const transport = new RecordingLocalTransport
   const target = new RemoteTarget('fixture', {
     assumptions: {
@@ -65,10 +56,11 @@ test('assumed bootstrap runtime follows runtimeCandidates order', async () => {
         },
       ],
     },
-    runtimeCandidates: ['node'],
+    runtimeCandidates: ['node', 'bun'],
     transport,
   })
   await target.init()
+  expect(target.getDiscovery().os).toEqual({name: 'unknown'})
   expect(transport.commands[0]?.[0]).toBe('node')
   expect(target.getDiscovery().bootstrapRuntime?.name).toBe('node')
   expect(target.getRuntime().name).toBe('node')
@@ -86,6 +78,9 @@ test('complete assumptions skip discovery', async () => {
   })
   await target.init()
   expect(transport.commands).toEqual([])
+  const result = await target.run('return Bun.version')
+  expect(result.returnValue).toBe(Bun.version)
+  expect(transport.commands).toHaveLength(1)
   expect(target.getRuntime()).toEqual(bunRuntime)
   expect(target.getDiscovery()).toEqual({
     ...assumptions,
@@ -102,16 +97,6 @@ test('partial assumptions discover missing pieces without rediscovering assumed 
   expect(transport.commands).toEqual([[bunRuntime.file, '-']])
   expect(target.getDiscovery().runtimes).toEqual([bunRuntime])
   expect(target.getDiscovery().os.release).toBeTruthy()
-})
-test('partial assumptions take precedence over discovered values', async () => {
-  const target = new RemoteTarget('fixture', {
-    assumptions: {os: {name: 'unknown'}},
-    runtimeCandidates: ['bun'],
-    transport: new RecordingLocalTransport,
-  })
-  await target.init()
-  expect(target.getDiscovery().os).toEqual({name: 'unknown'})
-  expect(target.getRuntime().name).toBe('bun')
 })
 test('Windows is inferred from the shell when there is no runtime', async () => {
   class WindowsTransport extends StaticTransport {
@@ -131,13 +116,15 @@ test('concurrent and repeated initialization share one discovery, even without a
   const transport = new StaticTransport({exitCode: 1})
   const target = new RemoteTarget('fixture', {transport})
   await Promise.all([target.init(), target.init()])
-  const commandCount = transport.commands.length
+  const probes = transport.commands.map(command => JSON.stringify(command))
+  expect(new Set(probes).size).toBe(probes.length)
   await target.init()
   await target.exec(['missing'])
-  expect(transport.commands.slice(commandCount)).toEqual([['missing']])
+  expect(transport.commands.slice(probes.length)).toEqual([['missing']])
 })
 test('already-aborted run, exec and init calls do not start discovery', async () => {
-  const {target, transport} = createDelayed()
+  const transport = new RecordingLocalTransport
+  const target = new RemoteTarget('fixture', {transport})
   const reason = new Error('already canceled')
   const signal = AbortSignal.abort(reason)
   await expect(target.run('return 42', {signal})).rejects.toBe(reason)
@@ -145,25 +132,29 @@ test('already-aborted run, exec and init calls do not start discovery', async ()
   await expect(target.init({signal})).rejects.toBe(reason)
   expect(transport.commands).toEqual([])
 })
-test('canceling one initialization waiter does not cancel other waiters', async () => {
-  const {target} = createDelayed()
+test('aborted and expired waiters leave the shared discovery running', async () => {
+  const transport = new PausedTransport
+  const target = new RemoteTarget('fixture', {
+    transport,
+    runtimeCandidates: ['bun'],
+  })
   const controller = new AbortController
   const reason = new Error('cancel one waiter')
   const first = target.init({signal: controller.signal})
   const second = target.init()
   controller.abort(reason)
-  await expect(first).rejects.toBe(reason)
-  await second
-  expect(target.getDiscovery().runtimes.length).toBeGreaterThan(0)
-})
-test('invocation deadlines include initialization without poisoning the shared task', async () => {
-  const {target} = createDelayed()
-  await expect(target.run('return 42', {timeoutMs: 20})).rejects.toBeInstanceOf(RemoteTargetError)
-  const exec = await target.exec(['node', '--version'], {timeoutMs: 20})
-  expect(exec.exitCode).toBe(124)
-  expect(exec.failure).toBe('timeout')
-  const run = await target.run('return 42')
-  expect(run.returnValue).toBe(42)
+  try {
+    await expect(first).rejects.toBe(reason)
+    await expect(target.run('return 42', {timeoutMs: 20})).rejects.toBeInstanceOf(RemoteTargetError)
+    const exec = await target.exec(['never-ran'], {timeoutMs: 20})
+    expect(exec.exitCode).toBe(124)
+    expect(exec.failure).toBe('timeout')
+    expect(transport.attempts).toBe(1)
+  } finally {
+    transport.firstCall.resolve()
+    await second
+  }
+  expect((await target.run('return 42')).returnValue).toBe(42)
 })
 test('exec rejects a transport timeout during discovery instead of claiming the command ran', async () => {
   const timeout = {
@@ -177,9 +168,15 @@ test('exec rejects a transport timeout during discovery instead of claiming the 
   expect(transport.commands).not.toContainEqual(['never-ran'])
 })
 test('transient initialization failures can be retried', async () => {
-  const {target, transport} = createDelayed()
-  transport.failures = 1
-  await expect(target.init()).rejects.toThrow('transient transport failure')
+  const transport = new PausedTransport
+  const target = new RemoteTarget('fixture', {
+    transport,
+    runtimeCandidates: ['bun'],
+  })
+  const first = target.init()
+  const reason = new Error('transient transport failure')
+  transport.firstCall.reject(reason)
+  await expect(first).rejects.toBe(reason)
   await target.init()
   expect(target.getRuntime().file).toBeTruthy()
 })

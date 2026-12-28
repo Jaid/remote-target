@@ -1,58 +1,32 @@
-import type {InvocationResult} from '#src/main.ts'
-
 import {expect, test} from 'bun:test'
 import {tmpdir} from 'node:os'
 
-import {getRuntimeCommand} from '#src/lib/remoteTarget/discovery.ts'
 import {ResultFrame} from '#src/lib/remoteTarget/ResultFrame.ts'
 import {runProcess} from '#src/lib/remoteTarget/runProcess.ts'
 import {serializeTransportValue} from '#src/lib/remoteTarget/serialize.ts'
-import {buildExecWrapper} from '#src/lib/remoteTarget/wrappers.ts'
-import {RemoteTargetError} from '#src/main.ts'
+import RemoteTarget, {LocalTargetTransport, RemoteTargetError} from '#src/main.ts'
 
 const node = ['node', '--input-type=module', '-']
-test('Node callers survive a child closing stdin during a large write', async () => {
-  const source = `const runProcess = ${runProcess.toString()}; const result = await runProcess([process.execPath, "--eval", "process.exit(0)"], {stdin: "x".repeat(2000000), timeoutMs: 5000}); console.log(JSON.stringify(result))`
-  const caller = await runProcess(node, {
-    stdin: source,
-    timeoutMs: 10_000,
-  })
-  expect(caller.exitCode).toBe(0)
-  expect(caller.stderr).toBeUndefined()
-  const result = JSON.parse(caller.stdout!) as InvocationResult
-  expect([0, 1]).toContain(result.exitCode)
-  if (result.exitCode !== 0) {
-    expect(result.failure).toBe('stdin')
-  }
-})
 for (const runtime of ['bun', 'node', 'deno'] as const) {
-  const execGenerated = async (command: Array<string>, stdin: string) => {
-    const frame = new ResultFrame
-    const wrapper = buildExecWrapper(command, frame.marker, {
+  const target = new RemoteTarget('loopback', {
+    runtimeCandidates: [runtime],
+    transport: new LocalTargetTransport,
+  })
+  test.skipIf(!Bun.which(runtime))(`${runtime}: runtime-backed exec preserves stdin and tolerates an unused pipe`, async () => {
+    const stdin = 'hello\0\r\n→🧙'.repeat(10_000)
+    const echoed = await target.exec(['node', '--eval', 'process.stdin.pipe(process.stdout)'], {
       stdin,
-      timeoutMs: 3000,
-    })
-    const invocation = await runProcess(getRuntimeCommand({
-      file: runtime,
-      name: runtime,
-    }), {
-      frame: frame.options(),
-      stdin: wrapper,
-      requireStdinDelivery: true,
       timeoutMs: 5000,
     })
-    return frame.read(invocation, 'Generated exec failed.').result as InvocationResult
-  }
-  test.skipIf(!Bun.which(runtime))(`${runtime}: generated exec passes stdin through`, async () => {
-    const stdin = 'hello\0\u{2192}'
-    const result = await execGenerated(['node', '--eval', 'process.stdin.pipe(process.stdout)'], stdin)
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toBe(stdin)
-  }, 10_000)
-  test.skipIf(!Bun.which(runtime))(`${runtime}: generated exec tolerates the command closing stdin early`, async () => {
-    const result = await execGenerated(['node', '--eval', 'process.exit(0)'], 'x'.repeat(2_000_000))
-    expect(result.exitCode).toBe(0)
-  }, 10_000)
+    expect(echoed.exitCode).toBe(0)
+    expect(echoed.stdout).toBe(stdin)
+    expect(target.getRuntime().name).toBe(runtime)
+    const closed = await target.exec(['node', '--eval', 'process.exit(0)'], {
+      stdin: 'x'.repeat(2_000_000),
+      timeoutMs: 5000,
+    })
+    expect(closed.exitCode).toBe(0)
+  }, 15_000)
 }
 test('required stdin delivery becomes a structured failure instead of an unhandled event', async () => {
   const result = await runProcess(['node', '--eval', 'process.exit(0)'], {
@@ -85,15 +59,6 @@ for (const caller of ['bun', 'node'] as const) {
     })
   }, 10_000)
 }
-test('stdin preserves bytes and UTF-8 across an actual child process', async () => {
-  const input = 'hello\0\r\n\u{2192}\u{1F9D9}'.repeat(10_000)
-  const result = await runProcess(['node', '--eval', 'const chunks=[]; process.stdin.on("data", chunk => chunks.push(chunk)); process.stdin.on("end", () => process.stdout.write(Buffer.concat(chunks)))'], {
-    stdin: input,
-    timeoutMs: 5000,
-  })
-  expect(result.exitCode).toBe(0)
-  expect(result.stdout).toBe(input)
-})
 test('spawn failure and a zero timeout return structured results', async () => {
   const missing = await runProcess([`missing-${crypto.randomUUID()}`], {timeoutMs: 2000})
   expect(missing.failure).toBe('spawn')
@@ -106,16 +71,12 @@ test('spawn failure and a zero timeout return structured results', async () => {
 test('cancellation retains its original reason and cleans up the process', async () => {
   const controller = new AbortController
   const reason = new Error('caller canceled')
-  const promise = runProcess(node, {
-    stdin: 'setInterval(() => {}, 1000)',
+  await expect(runProcess(node, {
+    stdin: 'console.log("ready"); setInterval(() => {}, 1000)',
     signal: controller.signal,
-  })
-  const timer = setTimeout(() => controller.abort(reason), 100)
-  try {
-    await expect(promise).rejects.toBe(reason)
-  } finally {
-    clearTimeout(timer)
-  }
+    onStdoutChunk: () => controller.abort(reason),
+    timeoutMs: 3000,
+  })).rejects.toBe(reason)
 })
 test.skipIf(process.platform === 'win32')('termination by signal is distinct from an ordinary nonzero exit', async () => {
   const result = await runProcess(node, {stdin: 'process.kill(process.pid, "SIGTERM")'})
@@ -194,40 +155,22 @@ test('an available error frame survives an output breach in the same chunk', asy
     expect(((error as Error).cause as Error).message).toBe('useful remote error')
   }
 })
-for (const kind of ['missing', 'truncated', 'invalid', 'oversized'] as const) {
+for (const [kind, suffix, diagnostic] of [
+  ['missing', undefined, 'Missing result frame'],
+  ['truncated', '{', 'Truncated result frame'],
+  ['invalid', '{oops}\n', 'Invalid JSON'],
+  ['oversized', `{"ok":true,"data":"${'x'.repeat(2000)}"}\n`, 'Structured result exceeded'],
+  ['duplicate', '{"ok":true}\n', 'Duplicate result frame'],
+] as const) {
   test(`protocol diagnostics distinguish ${kind} frames`, async () => {
     const frame = new ResultFrame(1000)
-    const outputs = {
-      missing: 'plain output',
-      truncated: `${frame.marker}{`,
-      invalid: `${frame.marker}{oops}\n`,
-      oversized: `${frame.marker}${JSON.stringify({
-        ok: true,
-        data: 'x'.repeat(2000),
-      })}\n`,
-    }
+    const output = suffix === undefined ? 'plain output' : (frame.marker + suffix).repeat(kind === 'duplicate' ? 2 : 1)
     const result = await runProcess(node, {
       frame: frame.options(),
-      stdin: `process.stdout.write(${JSON.stringify(outputs[kind])})`,
+      stdin: `process.stdout.write(${JSON.stringify(output)})`,
       timeoutMs: 5000,
     })
-    let message = ''
-    try {
-      frame.read(result, 'Protocol failed.')
-    } catch (error) {
-      expect(error).toBeInstanceOf(RemoteTargetError)
-      message = (error as Error).message
-    }
-    if (kind === 'oversized') {
-      expect(result.failure).toBe('protocol')
-      expect(message).toContain('Structured result exceeded')
-    } else if (kind === 'truncated') {
-      expect(message).toContain('Truncated result frame')
-    } else if (kind === 'invalid') {
-      expect(message).toContain('Invalid JSON')
-    } else {
-      expect(message).toContain('Missing result frame')
-    }
+    expect(() => frame.read(result, 'Protocol failed.')).toThrow(diagnostic)
   })
 }
 test('raw transport calls keep arbitrary base64 and marker-like stdout unchanged', async () => {

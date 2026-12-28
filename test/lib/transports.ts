@@ -2,7 +2,6 @@ import type {InvocationResult, TransportCommandOptions} from '#src/main.ts'
 
 import {LocalTargetTransport, TargetTransport} from '#src/main.ts'
 
-/** Runs locally and remembers every command. */
 export class RecordingLocalTransport extends LocalTargetTransport {
   readonly commands: Array<Array<string>> = []
   override runShellNeutralCommand(command: Array<string>, options?: TransportCommandOptions) {
@@ -11,7 +10,6 @@ export class RecordingLocalTransport extends LocalTargetTransport {
   }
 }
 
-/** Answers every command with the same result. */
 export class StaticTransport extends TargetTransport {
   readonly commands: Array<Array<string>> = []
   readonly result: Omit<InvocationResult, 'duration' | 'system'>

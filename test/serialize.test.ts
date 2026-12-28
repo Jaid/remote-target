@@ -1,12 +1,10 @@
 /* eslint-disable unicorn/prefer-temporal -- Date is one of the transported types. */
 import {expect, test} from 'bun:test'
 
-import {runProcess} from '#src/lib/remoteTarget/runProcess.ts'
 import {deserializeTransportValue, serializeTransportValue} from '#src/lib/remoteTarget/serialize.ts'
 
 const wireRoundTrip = (value: unknown) => {
-  // The JSON boundary is the behavior under test; structuredClone would hide wire losses.
-  // eslint-disable-next-line unicorn/prefer-structured-clone
+  // eslint-disable-next-line unicorn/prefer-structured-clone -- The JSON boundary is the behavior under test.
   return deserializeTransportValue(JSON.parse(JSON.stringify(serializeTransportValue(value))) as unknown)
 }
 test('the wire preserves rich values', () => {
@@ -109,13 +107,4 @@ test('malformed payloads are rejected', () => {
   ]) {
     expect(() => deserializeTransportValue({__remoteTargetEnvelope: envelope})).toThrow()
   }
-})
-test('the serializer source stays self-contained when rebound under another name', async () => {
-  const value = new Map([[1, new Set(['nested'])]])
-  const result = await runProcess(['bun', '-'], {
-    stdin: `const rebound = ${serializeTransportValue.toString()}
-console.log(JSON.stringify(rebound(new Map([[1, new Set(['nested'])]]))))`,
-  })
-  expect(result.stderr).toBeUndefined()
-  expect(deserializeTransportValue(JSON.parse(result.stdout!) as unknown)).toEqual(value)
 })

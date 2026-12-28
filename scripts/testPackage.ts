@@ -13,6 +13,7 @@ const run = (command: [string, ...Array<string>], cwd: string) => {
   const result = spawnSync(file, args, {
     cwd,
     encoding: 'utf8',
+    windowsHide: true,
     timeout: 120_000,
     killSignal: 'SIGKILL',
     maxBuffer: 4_000_000,
@@ -22,21 +23,21 @@ const run = (command: [string, ...Array<string>], cwd: string) => {
   }
   console.log(`${command.join(' ')} passed.`)
 }
-const folder = path.enforceForwardSlashes(await fs.mkdtemp(path.join(tmpdir(), 'remote-target-package-')))
-try {
-  run(['bun', 'run', 'build'], root)
-  run(['bun', 'pm', 'pack', '--destination', folder], built)
-  const consumer = path.join(folder, 'consumer')
-  const unrelated = path.join(folder, 'unrelated')
-  await fs.mkdir(consumer)
-  await fs.mkdir(unrelated)
-  await fs.writeJson(path.join(consumer, 'package.json'), {
-    private: true,
-    type: 'module',
-  })
-  run(['bun', 'add', '--linker', 'isolated', path.join(folder, `${packageMetadata.name}-${packageMetadata.version}.tgz`)], consumer)
-  // The minified build renames the functions that get embedded into remote programs, which the source tests cannot cover.
-  const smoke = `
+await using temporary = await fs.promises.mkdtempDisposable(path.join(tmpdir(), 'remote-target-package-'))
+const folder = path.enforceForwardSlashes(temporary.path)
+run(['bun', 'run', 'build'], root)
+run(['bun', 'pm', 'pack', '--destination', folder], built)
+const consumer = path.join(folder, 'consumer')
+const unrelated = path.join(folder, 'unrelated')
+await fs.mkdir(consumer)
+await fs.mkdir(unrelated)
+await fs.writeJson(path.join(consumer, 'package.json'), {
+  private: true,
+  type: 'module',
+})
+run(['bun', 'add', '--linker', 'isolated', path.join(folder, `${packageMetadata.name}-${packageMetadata.version}.tgz`)], consumer)
+// The minified build renames the functions that get embedded into remote programs, which the source tests cannot cover.
+const smoke = `
 import assert from 'node:assert/strict'
 import RemoteTarget, {ContainerTransport, LocalTargetTransport} from 'remote-target'
 
@@ -58,10 +59,10 @@ const container = new ContainerTransport('fixture', {dockerCommand: ['bun', '--e
 const invocation = await container.runShellNeutralCommand(['bun', '-'], {stdin: 'program', timeoutMs: 10_000})
 assert.equal(invocation.stdout, '42')
 `
-  await fs.writeFile(path.join(consumer, 'smoke.mjs'), smoke)
-  run(['bun', path.join(consumer, 'smoke.mjs')], unrelated)
-  run(['node', path.join(consumer, 'smoke.mjs')], unrelated)
-  const declarations = `
+await fs.writeFile(path.join(consumer, 'smoke.mjs'), smoke)
+run(['bun', path.join(consumer, 'smoke.mjs')], unrelated)
+run(['node', path.join(consumer, 'smoke.mjs')], unrelated)
+const declarations = `
 import type {ContainerTransportOptions, DiscoveryInfo, InvocationResult, RemoteTargetAssumptions, RuntimeInfo, TransportChunkEvent} from 'remote-target'
 import RemoteTarget, {ContainerTransport, LocalTargetTransport, RemoteTargetError, SshTargetTransport, TargetTransport} from 'remote-target'
 
@@ -80,18 +81,15 @@ export const container: TargetTransport = new ContainerTransport(containerOption
 const assumptions: RemoteTargetAssumptions = {os: {name: 'unknown'}, runtimes: [{file: 'bun', name: 'bun'}], shell: {name: 'unknown'}}
 export const assumed = new RemoteTarget('assumed', {assumptions, runtimeCandidates: ['bun'], transport: container})
 `
-  await fs.writeFile(path.join(consumer, 'smoke.ts'), declarations)
-  await fs.writeJson(path.join(consumer, 'tsconfig.json'), {
-    compilerOptions: {
-      exactOptionalPropertyTypes: true,
-      module: 'nodenext',
-      noEmit: true,
-      strict: true,
-      target: 'esnext',
-    },
-    files: ['smoke.ts'],
-  })
-  run(['bun', 'check', '--no-script'], consumer)
-} finally {
-  await fs.remove(folder)
-}
+await fs.writeFile(path.join(consumer, 'smoke.ts'), declarations)
+await fs.writeJson(path.join(consumer, 'tsconfig.json'), {
+  compilerOptions: {
+    exactOptionalPropertyTypes: true,
+    module: 'nodenext',
+    noEmit: true,
+    strict: true,
+    target: 'esnext',
+  },
+  files: ['smoke.ts'],
+})
+run(['bun', 'check', '--no-script'], consumer)

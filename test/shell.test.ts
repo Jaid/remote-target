@@ -11,7 +11,6 @@ import {encodeShellCommand} from '#src/lib/transport/encodeShellCommand.ts'
 import RemoteTarget, {LocalTargetTransport, SshTargetTransport} from '#src/main.ts'
 
 class ShellTransport extends SshTargetTransport {
-  noRuntime = false
   readonly prefix: Array<string>
   constructor(prefix: Array<string>, windowsSession: WindowsSession = 'desktop') {
     super({
@@ -19,16 +18,6 @@ class ShellTransport extends SshTargetTransport {
       windowsSession,
     })
     this.prefix = prefix
-  }
-  override async runShellNeutralCommand(command: Array<string>, options?: TransportCommandOptions): Promise<InvocationResult> {
-    if (this.noRuntime && command[1] === '--version') {
-      return {
-        duration: 0,
-        exitCode: 127,
-        system: {pid: 0},
-      }
-    }
-    return super.runShellNeutralCommand(command, options)
   }
   protected override runSsh(command: string, options: TransportCommandOptions) {
     return runProcess([...this.prefix, command], options)
@@ -77,72 +66,55 @@ const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' 
 const shells: Array<{
   name: SshShell
   prefix: Array<string>
-  probe: Array<string>
 }> = [
   {
     name: 'posix',
     prefix: [bash, '-c'],
-    probe: [bash, '-c', 'exit 0'],
   },
   {
     name: 'powershell',
     prefix: ['pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command'],
-    probe: ['pwsh', '-NoLogo', '-NoProfile', '-Command', 'exit 0'],
   },
   {
     name: 'cmd',
     prefix: ['cmd.exe', '/d', '/s', '/c'],
-    probe: ['cmd.exe', '/d', '/c', 'exit 0'],
   },
   {
     name: 'fish',
     prefix: ['fish', '-c'],
-    probe: ['fish', '-c', 'exit 0'],
   },
 ]
 for (const shell of shells) {
-  const probe = await runProcess(shell.probe, {
-    timeoutMs: 15_000,
-    maxOutputBytes: 64_000,
-  })
-  const available = probe.exitCode === 0
-  test.skipIf(!available)(`${shell.name}: real shell preserves spaced executable paths and complex argv`, async () => {
-    const folder = path.enforceForwardSlashes(await fs.mkdtemp(path.join(tmpdir(), 'remote-target-shell-')))
-    const file = path.join(folder, `runtime with spaces${process.platform === 'win32' ? '.exe' : ''}`)
-    try {
-      await fs.copyFile(process.execPath, file)
-      if (process.platform !== 'win32') {
-        await fs.chmod(file, 0o700)
-      }
-      const values = ['', 'hello world', "a'b", 'Don\u{2019}t', '"quoted"', '$HOME', '%PATH%', '\u{60}tick\u{60}', 'line\nbreak', 'x; echo INJECTED', '\u{2192}\u{1F9D9}']
-      if (shell.name === 'fish') {
-        values.push('\\', 'a\\', 'a\\b\\', "'", String.raw`\'`, '\\\\')
-      }
-      if (process.platform !== 'win32' || shell.name !== 'posix') {
-        values.push('carriage\rreturn')
-      }
-      const transport = new ShellTransport(shell.prefix)
-      const result = await transport.runShellNeutralCommand([file, '--eval', 'console.log(JSON.stringify(Bun.argv.slice(1)))', ...values], {timeoutMs: 30_000})
-      expect(result.exitCode).toBe(0)
-      expect(JSON.parse(result.stdout!)).toEqual(values)
-      expect(transport.getShell()?.name).toBe(shell.name === 'posix' ? 'sh' : shell.name)
-    } finally {
-      await fs.rm(folder, {
-        force: true,
-        recursive: true,
-      })
+  const available = !!Bun.which(shell.prefix[0])
+  test.skipIf(!available)(`${shell.name}: no-runtime exec preserves spaced executable paths and complex argv`, async () => {
+    await using folder = await fs.promises.mkdtempDisposable(path.join(tmpdir(), 'remote-target-shell-'))
+    const file = path.join(folder.path, `runtime with spaces${process.platform === 'win32' ? '.exe' : ''}`)
+    await fs.copyFile(process.execPath, file)
+    if (process.platform !== 'win32') {
+      await fs.chmod(file, 0o700)
     }
-  }, 60_000)
-  test.skipIf(!available)(`${shell.name}: no-runtime exec uses the actual shell encoder`, async () => {
+    const values = ['', 'hello world', "a'b", 'Don\u{2019}t', '"quoted"', '$HOME', '%PATH%', '\u{60}tick\u{60}', 'line\nbreak', 'x; echo INJECTED', '\u{2192}\u{1F9D9}']
+    if (shell.name === 'fish') {
+      values.push('\\', 'a\\', 'a\\b\\', "'", String.raw`\'`, '\\\\')
+    }
+    if (process.platform !== 'win32' || shell.name !== 'posix') {
+      values.push('carriage\rreturn')
+    }
     const transport = new ShellTransport(shell.prefix)
-    transport.noRuntime = true
-    const target = new RemoteTarget('fixture', {transport})
-    const result = await target.exec([process.execPath, '--eval', 'console.log(JSON.stringify(Bun.argv.slice(1)))', '', 'two words', "a'b", '\u{2019}'], {timeoutMs: 30_000})
+    const target = new RemoteTarget('fixture', {
+      assumptions: {runtimes: []},
+      transport,
+    })
+    const result = await target.exec([file, '--eval', 'console.log(JSON.stringify(Bun.argv.slice(1)))', ...values], {timeoutMs: 30_000})
     expect(result.exitCode).toBe(0)
-    expect(JSON.parse(result.stdout!)).toEqual(['', 'two words', "a'b", '\u{2019}'])
+    expect(JSON.parse(result.stdout!)).toEqual(values)
+    expect(target.getDiscovery().shell.name).toBe(shell.name === 'posix' ? 'sh' : shell.name)
     expect(target.getDiscovery().runtimes).toEqual([])
   }, 60_000)
-  test.skipIf(!available || !['cmd', 'powershell'].includes(shell.name))(`${shell.name}: desktop session relay preserves stdin, streams and exit code`, async () => {
+  if (shell.name !== 'cmd' && shell.name !== 'powershell') {
+    continue
+  }
+  test.skipIf(!available)(`${shell.name}: desktop session relay preserves stdin, streams and exit code`, async () => {
     const script = 'const {execFileSync} = require("node:child_process"); const session = execFileSync("pwsh", ["-NoLogo", "-NoProfile", "-Command", "(Get-Process -Id $PID).SessionId"]).toString().trim(); console.log(JSON.stringify({args: Bun.argv.slice(1), session, stdin: await Bun.stdin.text()})); console.error("warning \u{2192}"); process.exit(7)'
     const results = {} as Record<WindowsSession, InvocationResult>
     for (const windowsSession of ['desktop', 'ssh'] as const) {
